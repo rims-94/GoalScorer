@@ -1,0 +1,452 @@
+'use strict';
+
+const $ = id => document.getElementById(id);
+const canvas = $('game'), ctx = canvas.getContext('2d');
+const bg = document.createElement('canvas');
+bg.width = 800; bg.height = 500;
+
+const SPOT = { x: 400, y: 440 };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+
+let mode = 'menu', div, G, clock = 0, last = performance.now();
+
+function resetRound() {
+  div = getDivision(Run.round);
+  G = {
+    time: getStats().duration, goals: 0, cooldown: 0, shots: [], texts: [], flames: [],
+    fire: { left: 0, cd: 0 }, stun: { left: 0, cd: 0 }, panenka: { left: 0, cd: 0 }, streak: 0,
+    kick: 9, keeperX: 400, phase: 0, dive: null
+  };
+  document.documentElement.style.setProperty('--accent', div.accent);
+  paintStadium();
+}
+
+/* ---------- Actions ---------- */
+function shoot(zone) {
+  if (mode !== 'play' || G.time <= 0 || G.cooldown > 0) return;
+  const s = getStats(), fire = G.fire.left > 0;
+  const panenka = zone === 'middle' && G.panenka.left > 0;
+  const crit = zone !== 'middle' && Math.random() < s.crit;
+  const keeperZone = zoneOf(G.keeperX);
+  const randomSide = () => Math.random() < .5 ? 'left' : 'right';
+  let decoy = null, goal;
+
+  if (panenka) {
+    G.panenka.left = 0;
+    // Sur un côté, il plonge. Au centre, il hésite (une chance sur deux).
+    const dir = keeperZone !== 'middle' ? keeperZone : Math.random() < .5 ? randomSide() : null;
+    goal = dir !== null;
+    if (dir) decoy = ZONES[dir];
+  } else if (Math.random() < s.bluff) {
+    goal = true;
+    decoy = ZONES[zone === 'left' ? 'right' : zone === 'right' ? 'left' : randomSide()];
+  } else {
+    let factor = 2.5;
+    if (keeperZone !== zone) {
+      const far = clamp((Math.abs(G.keeperX - ZONES[zone]) - 57) / 193, 0, 1);
+      factor = lerp(1.4, .35, far);
+    }
+    const keeper = keeperStrength(Run.round) * factor * (1 - s.heavy) * (G.stun.left > 0 ? .5 : 1);
+    const attack = s.attack * (fire ? s.fireMult : 1);
+    goal = crit || Math.random() < clamp(attack / (attack + keeper), .05, .93);
+  }
+
+  G.cooldown = s.cooldown;
+  G.kick = 0;
+  G.shots.push({
+    t: -.14, crit, fire, goal, decoy, panenka,
+    tx: crit ? (zone === 'left' ? 246 : 554) : panenka ? 400 : ZONES[zone] + rand(-30, 30),
+    ty: crit ? 165 : panenka ? 200 : rand(168, 272)
+  });
+}
+
+function launch(shot) {
+  shot.launched = true;
+  const wrong = shot.decoy !== null;
+  const reach = wrong || !shot.goal ? 1 : .6;
+  const aim = wrong ? shot.decoy : shot.tx;
+  const tx = lerp(G.keeperX, aim, reach), ty = lerp(215, shot.ty, reach);
+  const side = wrong ? Math.sign(aim - 400) : Math.abs(aim - G.keeperX) < 30 ? 0 : Math.sign(aim - G.keeperX);
+  const rot = side * (shot.ty > 225 ? 1.45 : .9);
+  G.dive = { t: 0, rot, x: tx - Math.sin(rot) * 78, y: Math.min(268, ty + Math.cos(rot) * 78) };
+  AudioFX.shoot();
+}
+
+function resolve(shot) {
+  if (!shot.goal) {
+    G.streak = 0;
+    AudioFX.save();
+    floatText('Arrêt !', shot.tx, shot.ty, '#ffffff');
+    return;
+  }
+  const s = getStats();
+  const objective = G.goals >= roundTarget(Run.round) ? 1.5 : 1;
+  const combo = 1 + s.combo * Math.min(G.streak, 10);
+  const lucarne = shot.crit ? s.critMult * (1 + s.critBonus) : 1;
+  const pts = Math.round(10 * (1 + .2 * (Run.round - 1)) * lucarne * combo * s.multiplier * objective);
+  G.goals++;
+  G.streak++;
+  Run.points += pts;
+  AudioFX.goal(shot.crit);
+  const label = shot.crit ? 'LUCARNE' : shot.panenka ? 'PANENKA' : shot.decoy !== null ? 'BLUFF' : 'BUT';
+  floatText(`${label} ! +${pts}`, shot.tx, shot.ty, shot.crit ? '#ffd23f' : '#ffffff');
+}
+
+const floatText = (text, x, y, color) => G.texts.push({ text, x, y, color, life: 1 });
+
+function useSkill(name) {
+  if (mode !== 'play' || G.time <= 0 || !Run.levels[name] || G[name].cd > 0) return;
+  const s = getStats();
+  [G[name].left, G[name].cd] = { fire: [s.fireTime, 15], stun: [s.stunTime, 18], panenka: [6, 20] }[name];
+  AudioFX.powerup();
+}
+
+/* ---------- Boucle ---------- */
+function update(dt) {
+  clock += dt;
+  if (mode !== 'play') return;
+  G.time = Math.max(0, G.time - dt);
+  G.cooldown = Math.max(0, G.cooldown - dt);
+  for (const s of [G.fire, G.stun, G.panenka]) { s.left = Math.max(0, s.left - dt); s.cd = Math.max(0, s.cd - dt); }
+  G.kick += dt;
+  // Patrouille continue, même pendant l'animation de plongeon
+  const speed = 1.15 + Math.min(Run.round - 1, 24) * .06;
+  G.phase += dt * speed * getStats().speed * (G.stun.left > 0 ? .35 : 1);
+  G.keeperX = 400 + Math.sin(G.phase) * 135;
+
+  if (G.dive) {
+    G.dive.t += dt;
+    if (G.dive.t > .6) G.dive = null;
+  }
+
+  for (const s of G.shots) {
+    s.t += dt;
+    if (!s.launched && s.t >= 0) launch(s);
+    if (!s.done && s.t >= .4) { s.done = true; resolve(s); }
+    if (s.fire && s.launched && !s.done) addFlame(ballPos(s));
+  }
+  G.shots = G.shots.filter(s => s.t < .7);
+  if (G.fire.left > 0) addFlame(SPOT);
+  for (const f of G.flames) { f.life -= dt * 3; f.y -= 50 * dt; }
+  G.flames = G.flames.filter(f => f.life > 0);
+  for (const t of G.texts) { t.life -= dt; t.y -= 35 * dt; }
+  G.texts = G.texts.filter(t => t.life > 0);
+
+  // Les tirs déjà partis au buzzer sont comptés.
+  if (G.time === 0 && G.shots.every(s => s.done)) endRound();
+}
+
+const addFlame = p => G.flames.push({ x: p.x + rand(-6, 6), y: p.y + rand(-4, 6), life: 1 });
+
+function ballPos(s) {
+  const p = clamp(s.t / .4, 0, 1);
+  let x = lerp(SPOT.x, s.tx, p), y = lerp(SPOT.y, s.ty, p) - Math.sin(p * Math.PI) * 35, r = lerp(12, 7, p);
+  if (s.done && !s.goal) { const q = s.t - .4; x += (s.tx < 400 ? -260 : 260) * q; y += 320 * q; }
+  return { x, y, r };
+}
+
+/* ---------- Décor ---------- */
+function paintStadium() {
+  const c = bg.getContext('2d');
+  const rect = (x, y, w, h, color) => { c.fillStyle = color; c.fillRect(x, y, w, h); };
+  const sky = c.createLinearGradient(0, 0, 0, 230);
+  sky.addColorStop(0, div.sky[0]); sky.addColorStop(1, div.sky[1]);
+  rect(0, 0, 800, 500, sky);
+  if (div.stars) for (let i = 0; i < 90; i++) rect(rand(0, 800), rand(0, 90), 2, 2, '#fff');
+
+  const top = 215 - div.rows * 18;
+  rect(0, top, 800, 225 - top, div.rows < 3 ? '#8a7355' : '#343a46');
+  const colors = [div.kit, div.shorts, '#d8d8d8', '#39404d', div.accent];
+  for (let r = 0; r < div.rows; r++) {
+    for (let x = 6; x < 800; x += 13) {
+      if (Math.random() > div.density) continue;
+      const y = top + 8 + r * 18 + rand(-2, 2);
+      rect(x - 4, y, 9, 10, colors[Math.floor(rand(0, colors.length))]);
+      c.fillStyle = '#d9a178'; c.beginPath(); c.arc(x, y - 3, 4, 0, 7); c.fill();
+    }
+  }
+  if (div.tifo) for (const x of [70, 320, 570]) {
+    rect(x, top + 20, 160, 60, '#14206b');
+    for (let i = 0; i < 5; i++) {
+      const sx = x + 20 + i * 30;
+      c.fillStyle = '#fff'; c.font = '26px sans-serif'; c.textAlign = 'center'; c.fillText('★', sx, top + 60);
+    }
+  }
+  if (div.lights) for (const x of [40, 760]) {
+    const beam = c.createLinearGradient(x, 20, 400, 420);
+    beam.addColorStop(0, 'rgba(255,255,220,.35)'); beam.addColorStop(1, 'rgba(255,255,220,0)');
+    c.fillStyle = beam; c.beginPath(); c.moveTo(x, 20); c.lineTo(400 - (400 - x) * .4, 450); c.lineTo(400, 300); c.fill();
+    rect(x - 3, 25, 6, 200, '#777');
+    for (let i = 0; i < 12; i++) rect(x - 22 + (i % 4) * 12, 8 + Math.floor(i / 4) * 9, 9, 6, '#fffbe0');
+  }
+  // Main courante ou panneaux
+  rect(0, 215, 800, 18, div.rows < 3 ? '#6d4c2f' : div.accent);
+  for (let x = 0; x < 800; x += 40) rect(x, 215, 4, 18, 'rgba(0,0,0,.3)');
+
+  for (let i = 0, y = 233; y < 500; i++) { const h = 16 + i * 5; rect(0, y, 800, h, div.grass[i % 2]); y += h; }
+  if (div.rows < 3) for (let i = 0; i < 350; i++) rect(rand(0, 800), rand(240, 500), rand(3, 9), 2, i % 3 ? '#7c9440' : '#8b6b3d');
+
+  c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineWidth = 3;
+  c.beginPath(); c.moveTo(0, 285); c.lineTo(800, 285);
+  c.moveTo(170, 285); c.lineTo(80, 480); c.lineTo(720, 480); c.lineTo(630, 285); c.stroke();
+  c.fillStyle = '#fff'; c.beginPath(); c.ellipse(SPOT.x, SPOT.y + 11, 9, 4, 0, 0, 7); c.fill();
+
+  // Filet et cadre
+  c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 1; c.beginPath();
+  for (let x = 230; x <= 570; x += 17) { c.moveTo(x, 150); c.lineTo(x, 275); }
+  for (let y = 150; y <= 275; y += 14) { c.moveTo(230, y); c.lineTo(570, y); }
+  c.stroke();
+  c.strokeStyle = '#fff'; c.lineWidth = 7; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(230, 285); c.lineTo(230, 150); c.lineTo(570, 150); c.lineTo(570, 285); c.stroke();
+}
+
+/* ---------- Personnages ---------- */
+function line(points, width, color) {
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.beginPath(); points.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+}
+function oval(x, y, rx, ry, color, rot = 0) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot, 0, 7); ctx.fill();
+}
+function shape(points, color) {
+  ctx.fillStyle = color; ctx.beginPath(); points.forEach(p => ctx.lineTo(p[0], p[1])); ctx.fill();
+}
+// Cinématique inverse : position du genou ou du coude.
+function joint(a, b, len, bend) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy) || 1;
+  const h = Math.sqrt(Math.max(0, len * len - d * d / 4));
+  return [(a[0] + b[0]) / 2 - dy / d * h * bend, (a[1] + b[1]) / 2 + dx / d * h * bend];
+}
+const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t)];
+
+function leg(hip, foot, bend, shorts, sock) {
+  const knee = joint(hip, foot, 29, bend);
+  line([hip, knee, foot], 9, '#c98d66');
+  line([hip, mix(hip, knee, .75)], 15, shorts);
+  line([mix(knee, foot, .12), foot], 11, sock);
+  line([mix(knee, foot, .2), mix(knee, foot, .28)], 11, '#fff');
+  oval(foot[0] + bend * -3, foot[1] + 3, 11, 6, '#151515');
+  for (const i of [-6, 0, 6]) oval(foot[0] + i, foot[1] + 9, 1.6, 2, '#ddd');
+}
+
+function arm(shoulder, hand, bend, sleeve, gloves) {
+  const elbow = joint(shoulder, hand, 23, bend);
+  line([shoulder, elbow, hand], 7, '#c98d66');
+  line([shoulder, elbow], 10, sleeve);
+  if (!gloves) return oval(hand[0], hand[1], 4, 5, '#c98d66');
+  oval(hand[0], hand[1], 10, 12, '#f4f4f4');
+  oval(hand[0], hand[1] + 3, 7, 6, '#ff7a1a');
+  for (const i of [-6, -2, 2, 6]) line([[hand[0] + i, hand[1] - 6], [hand[0] + i, hand[1] - 13]], 3.5, '#f4f4f4');
+}
+
+function torso(kit, shorts) {
+  shape([[-21, -40], [21, -40], [14, 0], [-14, 0]], kit);
+  line([[-19, -38], [19, -38]], 7, kit);
+  shape([[-15, -2], [15, -2], [17, 13], [2, 13], [0, 7], [-2, 13], [-17, 13]], shorts);
+  line([[0, -42], [0, -47]], 9, '#c98d66');
+}
+
+function drawShooter() {
+  const k = G.kick, idle = k > .5;
+  const bob = idle ? Math.abs(Math.sin(clock * 5)) * 4 : 0;
+  // Trajectoire du pied droit : repos, armé, frappe, retour
+  const keys = [[0, 15, 0], [.09, 36, -26], [.16, 36, -24], [.26, 26, -48], [.5, 15, 0]];
+  let foot = [15, 0];
+  for (let i = 1; i < keys.length; i++) {
+    const a = keys[i - 1], b = keys[i];
+    if (k >= a[0] && k < b[0]) foot = mix([a[1], a[2]], [b[1], b[2]], (k - a[0]) / (b[0] - a[0]));
+  }
+  if (k >= .06 && k < .14) foot = mix([36, -26], [33, -18], (k - .06) / .08);
+  const run = k < .14 ? 1 - k / .14 : 0;
+  const x = 362 - run * 22, y = 472 + run * 8;
+  const lean = idle ? 0 : -Math.sin(k / .5 * Math.PI) * .2;
+  const hipY = -52 + bob;
+
+  oval(x + 4, y + 9, 40, 9, 'rgba(0,0,0,.3)');
+  ctx.save(); ctx.translate(x, y);
+  leg([-9, hipY], [-15, 0], 1, div.shorts, div.kit);
+  leg([9, hipY], foot, -1, div.shorts, div.kit);
+  ctx.translate(0, hipY); ctx.rotate(lean);
+  const swing = idle ? 0 : Math.sin(k / .5 * Math.PI) * 18;
+  arm([-19, -36], [-31 - swing, 2 - swing], 1, div.kit);
+  arm([19, -36], [31, 2 + swing / 2], -1, div.kit);
+  torso(div.kit, div.shorts);
+  ctx.fillStyle = div.shorts === '#111111' ? '#111' : '#fff';
+  if (div.stars) ctx.fillStyle = div.shorts;
+  ctx.font = "800 22px 'Barlow Condensed', sans-serif"; ctx.textAlign = 'center';
+  ctx.fillText('10', 0, -14);
+  oval(-11, -55, 3, 4, '#c98d66'); oval(11, -55, 3, 4, '#c98d66');
+  oval(0, -56, 11, 13, '#c98d66');
+  oval(0, -59, 11.5, 11, '#38241a');
+  ctx.restore();
+}
+
+function drawKeeper() {
+  const dive = G.dive;
+  let d = 0, x = G.keeperX, y = 236, rot = 0;
+  if (dive) {
+    d = dive.t < .4 ? Math.min(1, dive.t / .3) : Math.max(0, 1 - (dive.t - .4) / .2);
+    d = 1 - (1 - d) * (1 - d);
+    x = lerp(G.keeperX, dive.x, d); y = lerp(236, dive.y, d); rot = dive.rot * d;
+  }
+  const sway = dive ? 0 : Math.sin(clock * 6) * 2;
+  oval(x + Math.sin(rot) * 15, 285, 30 + 28 * Math.abs(Math.sin(rot)), 6, 'rgba(0,0,0,.3)');
+  const kit = '#20c997', dark = '#10231c';
+  ctx.save(); ctx.translate(x, y + sway); ctx.rotate(rot);
+  const feet = mix([19, 46], [7, 55], d);
+  leg([-8, 0], [-feet[0], feet[1] - sway], lerp(1, .15, d), dark, kit);
+  leg([8, 0], [feet[0], feet[1] - sway], lerp(-1, -.15, d), dark, kit);
+  torso(kit, dark);
+  for (const s of [-1, 1]) arm([s * 18, -36], mix([s * 36, -10], [s * 9, -78], d), -s * lerp(1, .15, d), kit, true);
+  oval(0, -55, 11, 13, '#c98d66');
+  oval(0, -63, 12, 7, '#20140e');
+  oval(-4, -55, 1.6, 2, '#111'); oval(4, -55, 1.6, 2, '#111');
+  line([[-4, -48], [4, -48]], 2, '#6b3a2a');
+  ctx.restore();
+
+  if (G.stun.left > 0) {
+    const hx = x + Math.sin(rot) * 58, hy = y - Math.cos(rot) * 58 - 18;
+    ctx.fillStyle = '#ffd23f'; ctx.font = '18px sans-serif'; ctx.textAlign = 'center';
+    for (let i = 0; i < 4; i++) {
+      const a = clock * 5 + i * Math.PI / 2;
+      ctx.fillText('★', hx + Math.cos(a) * 24, hy + Math.sin(a) * 7);
+    }
+  }
+}
+
+function drawBall(p, spin) {
+  oval(p.x, p.y, p.r, p.r, '#fff');
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(spin);
+  oval(0, 0, p.r * .35, p.r * .35, '#111');
+  for (let i = 0; i < 5; i++) oval(Math.cos(i * 1.257) * p.r * .75, Math.sin(i * 1.257) * p.r * .75, p.r * .18, p.r * .18, '#111');
+  ctx.restore();
+}
+
+function draw() {
+  ctx.drawImage(bg, 0, 0);
+  drawKeeper();
+  for (const f of G.flames) oval(f.x, f.y, 10 * f.life, 13 * f.life, `rgba(255,${Math.round(60 + 170 * f.life)},20,${f.life})`);
+  for (const s of G.shots) if (s.launched) drawBall(ballPos(s), s.t * 18);
+  if (!G.shots.some(s => !s.launched || s.t < .15)) {
+    oval(SPOT.x, SPOT.y + 11, 13, 4, 'rgba(0,0,0,.3)');
+    drawBall({ ...SPOT, r: 12 }, 0);
+  } else if (G.shots.some(s => !s.launched)) drawBall({ ...SPOT, r: 12 }, 0);
+  drawShooter();
+  ctx.font = "800 28px 'Barlow Condensed', sans-serif"; ctx.textAlign = 'center';
+  ctx.lineWidth = 4; ctx.strokeStyle = '#000';
+  for (const t of G.texts) {
+    ctx.globalAlpha = Math.min(1, t.life * 2);
+    ctx.strokeText(t.text, t.x, t.y); ctx.fillStyle = t.color; ctx.fillText(t.text, t.x, t.y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- Interface ---------- */
+function hud() {
+  const s = getStats(), target = roundTarget(Run.round), playing = mode === 'play' && G.time > 0;
+  $('round').textContent = Run.round;
+  $('goals').textContent = `${G.goals} / ${target}`;
+  $('time').textContent = G.time.toFixed(1);
+  $('points').textContent = Run.points;
+  $('division').textContent = div.name;
+  $('stats').textContent = `Attaque ${Math.round(s.attack * (G.fire.left > 0 ? s.fireMult : 1))}, série ${G.streak}, ${Save.sp} PS`;
+  $('badge').hidden = !(mode === 'play' && G.goals >= target);
+  for (const b of $('zones').children) b.disabled = !playing || G.cooldown > 0 && s.cooldown > .4;
+  for (const [id, label] of [['fire', 'Frappe en feu'], ['stun', 'Gardien étourdi'], ['panenka', 'Tir Panenka']]) {
+    const k = G[id];
+    $(id).hidden = !Run.levels[id];
+    $(id).disabled = !playing || k.cd > 0;
+    $(id).textContent = k.left > 0 ? `${label} (actif ${Math.ceil(k.left)} s)` : k.cd > 0 ? `${label} (${Math.ceil(k.cd)} s)` : label;
+  }
+}
+
+const permShop = () => `<h3>Boutique permanente : ${Save.sp} Points Spéciaux</h3><div class="shop">` +
+  Object.entries(PERM).map(([k, u]) => {
+    const cost = u.cost(Save.perm[k]);
+    return `<button data-perm="${k}" ${Save.sp < cost ? 'disabled' : ''}>${u.name} (niv. ${Save.perm[k]})<small>${u.desc}. Coût : ${cost} PS</small></button>`;
+  }).join('') + '</div>';
+
+const runShop = () => '<div class="tree">' + TREE.map(branch =>
+  `<div class="branch"><h3>${branch.name}</h3>` + branch.nodes.filter(n => isUnlocked(n.id)).map(n => {
+    const level = Run.levels[n.id], max = level >= n.max, cost = upgradeCost(n.id);
+    return `<button class="node ${level ? 'owned' : ''}" data-buy="${n.id}" ${max || Run.points < cost ? 'disabled' : ''}>${n.name} ${level}/${n.max}<small>${n.desc}. ${max ? 'Maximum atteint' : cost + ' pts'}</small></button>`;
+  }).join('') + '</div>'
+).join('') + '</div>';
+
+let gained = 0;
+function showOverlay() {
+  let html = '';
+  if (mode === 'menu') html = `<h2>Du District à l’Europe</h2><p>Marquez l’objectif avant la fin du chrono.</p>${permShop()}<button data-action="start">Jouer la manche 1</button>`;
+  if (mode === 'shop') {
+    const next = getDivision(Run.round + 1);
+    html = `<h2>Manche ${Run.round} remportée</h2><p>${G.goals} buts. ${Run.points} points à dépenser.${gained ? ` +${gained} Points Spéciaux.` : ''}${next !== div ? ` Promotion : ${next.name} !` : ''}</p>${runShop()}<button data-action="next">Jouer la manche ${Run.round + 1}</button>`;
+  }
+  if (mode === 'over') html = `<h2>Game Over</h2><p>Manche ${Run.round} : ${G.goals} buts sur ${roundTarget(Run.round)} demandés.</p>${permShop()}<button data-action="restart">Recommencer en District</button>`;
+  $('overlay').innerHTML = html;
+}
+
+function start() {
+  resetRound();
+  mode = 'play';
+  showOverlay();
+  AudioFX.whistle();
+}
+
+function endRound() {
+  AudioFX.whistle();
+  gained = 0;
+  if (G.goals >= roundTarget(Run.round)) {
+    mode = 'shop';
+    if (Run.round % 5 === 0) { gained = Math.floor(Run.round / 5); Save.sp += gained; persist(); }
+  } else mode = 'over';
+  G.texts = []; G.flames = [];
+  showOverlay();
+}
+
+$('overlay').addEventListener('click', e => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  const { buy, perm, action } = button.dataset;
+  if (buy || perm) {
+    if (buy ? buyUpgrade(buy) : buyPerm(perm)) { AudioFX.buy(); showOverlay(); }
+    return;
+  }
+  if (action === 'next') Run.round++;
+  if (action === 'restart') newRun();
+  start();
+});
+
+$('zones').addEventListener('click', e => {
+  const button = e.target.closest('button');
+  if (button) shoot(button.dataset.zone);
+});
+$('fire').addEventListener('click', () => useSkill('fire'));
+$('stun').addEventListener('click', () => useSkill('stun'));
+$('panenka').addEventListener('click', () => useSkill('panenka'));
+$('mute').addEventListener('click', () => {
+  AudioFX.muted = !AudioFX.muted;
+  $('mute').textContent = AudioFX.muted ? 'Son coupé' : 'Son activé';
+});
+document.addEventListener('keydown', e => {
+  if (mode !== 'play') return;
+  const zone = { ArrowLeft: 'left', ArrowUp: 'middle', Space: 'middle', ArrowRight: 'right' }[e.code];
+  if (zone) { e.preventDefault(); shoot(zone); }
+  if (e.code === 'KeyF') useSkill('fire');
+  if (e.code === 'KeyG') useSkill('stun');
+  if (e.code === 'KeyP') useSkill('panenka');
+});
+
+function loop(now) {
+  const dt = Math.min(.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  update(dt);
+  draw();
+  hud();
+  requestAnimationFrame(loop);
+}
+
+resetRound();
+showOverlay();
+requestAnimationFrame(loop);

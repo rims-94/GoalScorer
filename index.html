@@ -1,269 +1,49 @@
 <!DOCTYPE html>
 <html lang="fr">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Frappe Infinie</title>
-<style>
-*{box-sizing:border-box;margin:0}
-body{background:#10233f;color:#fff;font-family:"Trebuchet MS",system-ui,sans-serif;padding:10px}
-main{max-width:800px;margin:auto}
-#hud{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;text-align:center;font-size:13px;margin-bottom:6px}
-#hud b{display:block;font-size:22px;color:#ffd83d;font-variant-numeric:tabular-nums}
-canvas{display:block;width:100%;border-radius:10px;border:3px solid #fff}
-button{font:inherit;font-weight:bold;cursor:pointer;border:0;border-radius:8px;padding:10px 14px;background:#ffd83d;color:#10233f}
-button:disabled{opacity:.4;cursor:default}
-button:focus-visible{outline:3px solid #fff}
-#shoot{width:100%;margin-top:8px;font-size:28px;padding:14px;position:relative;overflow:hidden;background:#ff5a36;color:#fff}
-#cd{position:absolute;left:0;bottom:0;height:8px;background:#ffd83d}
-#stats{text-align:center;margin-top:6px;font-size:14px}
-#overlay{position:fixed;inset:0;background:#06101fdd;display:none;overflow:auto;padding:16px}
-.panel{max-width:520px;margin:auto;background:#1d3a66;border-radius:14px;padding:18px;text-align:center}
-.panel p{margin:8px 0}
-.item{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;background:#10233f;border-radius:8px;padding:8px 10px;margin:6px 0}
-.item small{display:block;opacity:.8}
-.item button{min-width:96px}
-.main{width:100%;margin-top:10px;background:#3ddc6b}
-.link{background:none;color:#aac;font-weight:normal;font-size:12px}
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Du District à l’Europe</title>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
-<main>
-<div id="hud">
-<div>Manche<b id="hRound"></b></div><div>Temps<b id="hTime"></b></div>
-<div>Buts / objectif<b id="hGoals"></b></div><div>Points<b id="hPts"></b></div>
-</div>
-<canvas id="c" width="800" height="500"></canvas>
-<button id="shoot">TIRER<span id="cd"></span></button>
-<p id="stats"></p>
-</main>
-<div id="overlay"><div class="panel" id="panel"></div></div>
-<script>
-const $=id=>document.getElementById(id), ctx=$('c').getContext('2d');
-const KEY='frappeInfinie';
-
-// Améliorations : [clé, nom, description, coût de base, croissance, niveau max]
-const SHOP=[
- ['power','Puissance de frappe','+6 d’attaque',40,1.45,999],
- ['speed','Cadence de tir','−0,08 s de recharge',60,1.6,9],
- ['crit','Tir en lucarne','+8 % de chance de points ×3',70,1.6,8],
- ['bonus','Prime de match','+25 % de points par but',80,1.7,999],
- ['auto','Tir automatique','Toutes les 3 s, puis −0,25 s par niveau',120,1.7,9]];
-const PERMA=[
- ['train','Centre de formation','+10 d’attaque de départ',1,1.5,999],
- ['time','Temps additionnel','+2 s par manche',2,1.6,20],
- ['sponsor','Sponsoring','+50 % de points',2,1.7,999]];
-
-let save={sp:0,train:0,time:0,sponsor:0,best:0};
-try{Object.assign(save,JSON.parse(localStorage.getItem(KEY)))}catch(e){}
-const persist=()=>{try{localStorage.setItem(KEY,JSON.stringify(save))}catch(e){}};
-
-let round,pts,goals,timeLeft,up,cd,autoT,state='menu',balls=[],texts=[],keeper,kick=0,clock=0,shake=0;
-
-const attack=()=>10+save.train*10+up.power*6;
-const keeperPow=()=>10*Math.pow(1.22,round-1);
-const chance=()=>Math.min(95,Math.max(5,attack()/(attack()+keeperPow())*100));
-const target=()=>3+Math.floor(round*1.5);
-const cooldown=()=>Math.max(.48,1.2-up.speed*.08);
-const autoDelay=()=>3-(up.auto-1)*.25;
-const goalPoints=()=>Math.round(10*(1+up.bonus*.25)*(1+save.sponsor*.5));
-const cost=(it,lvl)=>Math.round(it[3]*Math.pow(it[4],lvl));
-
-function newGame(){
- round=1;pts=0;up={power:0,speed:0,crit:0,bonus:0,auto:0};startRound();
-}
-function startRound(){
- goals=0;timeLeft=20+save.time*2;cd=0;autoT=0;balls=[];texts=[];keeper=null;
- state='play';$('overlay').style.display='none';
-}
-function fire(){
- const goal=Math.random()*100<chance();
- const crit=goal&&Math.random()<up.crit*.08;
- const side=Math.random()<.5?-1:1;
- const tx=400+side*(crit?150:60+Math.random()*90);
- const ty=crit?112:135+Math.random()*75;
- const b={t:0,goal,crit,tx,ty};
- balls.push(b);
- // Arrêt : le gardien va sur le ballon. But : mauvais côté, ou trop court.
- const wrong=Math.random()<.7;
- keeper={ball:b,x:!goal?tx:wrong?400-side*110:400+side*40,y:!goal?ty:200};
- kick=.25;
-}
-function shoot(){
- if(state!=='play'||cd>0||timeLeft<=0)return;
- cd=cooldown();fire();
-}
-function resolve(b){
- if(b.goal){
-  goals++;
-  const p=goalPoints()*(b.crit?3:1);pts+=p;shake=.25;
-  texts.push({s:(b.crit?'LUCARNE ! +':'BUT ! +')+p,x:b.tx,y:b.ty,t:0,c:b.crit?'#ffd83d':'#fff'});
- }else texts.push({s:'ARRÊT !',x:b.tx,y:b.ty,t:0,c:'#ff6b4a'});
-}
-function endRound(){
- if(goals<target())return gameOver();
- let gain=0;
- if(round%5===0){gain=Math.floor(round/5);save.sp+=gain}
- save.best=Math.max(save.best,round);persist();
- shopScreen(gain);
-}
-function rows(list,levels,money,unit){
- return list.map((it,i)=>{
-  const l=levels[it[0]],max=l>=it[5],c=cost(it,l);
-  return `<div class="item"><span>${it[1]} (niv. ${l})<small>${it[2]}</small></span><button data-i="${i}" ${max||money<c?'disabled':''}>${max?'Max':c+' '+unit}</button></div>`;
- }).join('');
-}
-function show(html){$('panel').innerHTML=html;$('overlay').style.display='block'}
-function bindBuy(list,buy){
- $('panel').querySelectorAll('[data-i]').forEach(btn=>btn.onclick=()=>buy(list[btn.dataset.i]));
-}
-function shopScreen(gain){
- state='shop';
- show(`<h2>Manche ${round} réussie !</h2><p>${goals} buts. Vous avez <b>${pts}</b> points.${gain?`<br>⭐ +${gain} point(s) spécial(aux) !`:''}</p>${rows(SHOP,up,pts,'pts')}<button class="main" id="next">Jouer la manche ${round+1}</button>`);
- bindBuy(SHOP,it=>{pts-=cost(it,up[it[0]]);up[it[0]]++;shopScreen(gain)});
- $('next').onclick=()=>{round++;startRound()};
-}
-function permaScreen(title,msg){
- show(`<h2>${title}</h2><p>${msg}</p><p>⭐ <b>${save.sp}</b> point(s) spécial(aux). Record : manche ${save.best}.</p>${rows(PERMA,save,save.sp,'⭐')}<button class="main" id="play">${state==='menu'?'Jouer':'Recommencer à la manche 1'}</button><button class="link" id="reset">Effacer la sauvegarde</button>`);
- bindBuy(PERMA,it=>{save.sp-=cost(it,save[it[0]]);save[it[0]]++;persist();permaScreen(title,msg)});
- $('play').onclick=newGame;
- let armed=false;
- $('reset').onclick=e=>{
-  if(!armed){armed=true;e.target.textContent='Cliquez encore pour confirmer';return}
-  save={sp:0,train:0,time:0,sponsor:0,best:0};persist();permaScreen(title,msg);
- };
-}
-function gameOver(){
- state='over';
- permaScreen('Game Over',`Manche ${round} : ${goals} buts sur ${target()} requis.`);
-}
-
-// ---------- Dessin ----------
-function poly(c,...p){ctx.fillStyle=c;ctx.beginPath();for(let i=0;i<p.length;i+=2)ctx.lineTo(p[i],p[i+1]);ctx.fill()}
-function line(c,w,...p){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap='round';ctx.beginPath();for(let i=0;i<p.length;i+=2)ctx.lineTo(p[i],p[i+1]);ctx.stroke()}
-function disc(c,x,y,r){ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill()}
-
-function scenery(){
- ctx.fillStyle='#243b6b';ctx.fillRect(-10,-10,820,170);
- const cols=['#ffd83d','#ff5a36','#fff','#4cc9f0','#e05cff'];
- for(let r=0;r<7;r++){
-  ctx.fillStyle='#172a50';ctx.fillRect(0,20+r*18,800,4);
-  for(let i=0;i<45;i++){
-   const x=i*18+(r%2)*9,y=12+r*18-Math.max(0,Math.sin(clock*(shake>0?14:3)+i*.7+r))*(shake>0?6:2);
-   ctx.fillStyle=cols[(i*7+r*3)%5];ctx.fillRect(x-4,y+4,9,9);
-   disc('#f1c27d',x,y,4);
-  }
- }
- ctx.fillStyle='#fff';ctx.fillRect(0,142,800,18);
- ctx.fillStyle='#10233f';ctx.font='bold 13px sans-serif';ctx.textAlign='center';
- for(let x=80;x<800;x+=160)ctx.fillText('FRAPPE INFINIE',x,155);
- for(let i=0;i<8;i++){ctx.fillStyle=i%2?'#2f9e44':'#37b24d';ctx.fillRect(-10,160+i*i*3+i*22,820,80)}
- line('#fff',3,0,230,800,230);
- line('#fff',3,150,230,60,400,740,400,650,230);
- line('#fff',3,275,230,250,285,550,285,525,230);
- disc('#fff',420,455,4);
- // Filet et but
- ctx.fillStyle='#0003';ctx.fillRect(220,90,360,140);
- for(let x=220;x<=580;x+=20)line('#fff6',1,x,90,400+(x-400)*.9,205);
- for(let y=90;y<=230;y+=18)line('#fff6',1,220,y,580,y);
- line('#fff',8,220,232,220,90,580,90,580,232);
-}
-function drawKeeper(){
- let x=400+Math.sin(clock*2.5)*14,y=190,a=0;
- if(keeper){
-  const p=Math.min(1,keeper.ball.t/.45);
-  x=400+(keeper.x-400)*p;y=190+(keeper.y-190)*p;
-  a=Math.sign(keeper.x-400)*p*1.25;
-  if(keeper.ball.t>.9)keeper=null;
- }
- ctx.save();ctx.translate(x,y);ctx.rotate(a);
- line('#111',11,-12,40,-7,10);line('#111',11,12,40,7,10);
- line('#ffd83d',26,0,10,0,-16);
- const h=keeper?-52:-4;
- line('#ffd83d',9,-12,-14,-28,h);line('#ffd83d',9,12,-14,28,h);
- disc('#fff',-28,h,8);disc('#fff',28,h,8);
- disc('#f1c27d',0,-34,13);disc('#4a2c12',0,-41,9);
- ctx.restore();
-}
-function drawPlayer(){
- const k=kick>0?Math.sin((1-kick/.25)*Math.PI):0;
- ctx.fillStyle='#0004';ctx.beginPath();ctx.ellipse(370,478,45,9,0,0,7);ctx.fill();
- line('#f1c27d',14,358,430,352,474);
- line('#f1c27d',14,382,430,390+k*24,474-k*26);
- line('#111',15,352,474,362,474);line('#111',15,390+k*24,474-k*26,404+k*22,472-k*30);
- line('#fff',20,358,430,382,430);
- line('#e03131',40,370,414,370,375);
- line('#f1c27d',10,350,380,328-k*10,412-k*25);line('#f1c27d',10,390,380,412,408);
- disc('#f1c27d',370,344,18);disc('#3b220f',368,339,17);
- ctx.fillStyle='#fff';ctx.font='bold 24px sans-serif';ctx.textAlign='center';ctx.fillText('10',370,402);
-}
-function drawBall(x,y,r,a){
- disc('#111',x,y,r+1.5);disc('#fff',x,y,r);
- disc('#111',x,y,r*.35);
- for(let i=0;i<5;i++)disc('#111',x+Math.cos(a+i*1.256)*r*.75,y+Math.sin(a+i*1.256)*r*.75,r*.18);
-}
-function draw(){
- ctx.save();
- if(shake>0)ctx.translate(Math.random()*6-3,Math.random()*6-3);
- scenery();drawKeeper();
- for(const b of balls){
-  const p=Math.min(1,b.t/.45);let x,y;
-  if(b.t<=.45){x=420+(b.tx-420)*p;y=455+(b.ty-455)*p-Math.sin(p*Math.PI)*50}
-  else{const q=b.t-.45;x=b.tx+(b.goal?0:(b.tx-400)*q*2);y=b.ty+q*q*(b.goal?300:600)-(b.goal?0:q*150)}
-  drawBall(x,y,18-p*8,b.t*18);
- }
- drawPlayer();
- if(!balls.some(b=>b.t<.45))drawBall(420,455,17,0);
- ctx.textAlign='center';ctx.font='bold 30px "Trebuchet MS",sans-serif';ctx.lineWidth=6;
- for(const t of texts){
-  ctx.globalAlpha=1-t.t;ctx.strokeStyle='#10233f';ctx.fillStyle=t.c;
-  ctx.strokeText(t.s,t.x,t.y-t.t*60);ctx.fillText(t.s,t.x,t.y-t.t*60);
- }
- ctx.globalAlpha=1;
- if(state!=='menu'){
-  ctx.fillStyle='#10233fdd';ctx.fillRect(590,440,200,50);
-  ctx.fillStyle='#ffd83d';ctx.font='bold 22px sans-serif';
-  ctx.fillText('But : '+chance().toFixed(1)+' %',690,472);
- }
- ctx.restore();
-}
-
-// ---------- Boucle ----------
-let last=performance.now();
-function loop(now){
- const dt=Math.min(.1,(now-last)/1000);last=now;clock+=dt;
- kick-=dt;shake-=dt;
- if(state==='play'){
-  timeLeft=Math.max(0,timeLeft-dt);cd=Math.max(0,cd-dt);
-  if(up.auto&&timeLeft>0){autoT+=dt;if(autoT>=autoDelay()){autoT=0;fire()}}
-  for(const b of balls){
-   b.t+=dt;
-   if(b.t>=.45&&!b.done){b.done=true;resolve(b)}
-  }
-  balls=balls.filter(b=>b.t<.9);
-  texts.forEach(t=>t.t+=dt);texts=texts.filter(t=>t.t<1);
-  // On attend les ballons encore en vol avant de juger la manche
-  if(timeLeft<=0&&!balls.length)endRound();
- }
- draw();
- $('hRound').textContent=round;
- $('hTime').textContent=timeLeft.toFixed(1)+' s';
- $('hGoals').textContent=goals+' / '+target();
- $('hPts').textContent=pts;
- $('shoot').disabled=state!=='play'||timeLeft<=0;
- $('cd').style.width=(100-cd/cooldown()*100)+'%';
- $('stats').textContent=`Attaque ${attack()} contre gardien ${keeperPow().toFixed(1)}. Chance de but : ${chance().toFixed(1)} %. Recharge : ${cooldown().toFixed(2)} s. Espace pour tirer.`;
- requestAnimationFrame(loop);
-}
-$('shoot').onclick=shoot;
-addEventListener('keydown',e=>{
- if(e.code==='Space'&&state==='play'){e.preventDefault();if(!e.repeat)shoot()}
-});
-
-// Écran d’accueil
-round=1;pts=0;goals=0;cd=0;up={power:0,speed:0,crit:0,bonus:0,auto:0};timeLeft=20+save.time*2;
-permaScreen('Frappe Infinie','Marquez assez de buts avant la fin du chrono. Tirez avec le bouton ou la barre d’espace.');
-requestAnimationFrame(loop);
-</script>
+  <main>
+    <header id="board">
+      <div><span>Manche</span><b id="round">1</b></div>
+      <div><span>Buts / objectif</span><b id="goals">0 / 4</b></div>
+      <div class="clock"><span>Chrono</span><b id="time">20.0</b></div>
+      <div><span>Points</span><b id="points">0</b></div>
+    </header>
+    <div id="bar">
+      <strong id="division">District</strong>
+      <span id="stats"></span>
+      <button id="mute">Son activé</button>
+    </div>
+    <div id="stage">
+      <canvas id="game" width="800" height="500"></canvas>
+      <div id="badge" hidden>OBJECTIF VALIDÉ - BONUS DE POINTS !</div>
+      <div id="overlay"></div>
+    </div>
+    <div id="zones">
+      <button data-zone="left">Tirer à Gauche</button>
+      <button data-zone="middle">Tirer au Milieu</button>
+      <button data-zone="right">Tirer à Droite</button>
+    </div>
+    <div id="skills">
+      <button id="fire" hidden>Frappe en feu</button>
+      <button id="stun" hidden>Gardien étourdi</button>
+      <button id="panenka" hidden>Tir Panenka</button>
+    </div>
+    <p class="help">Flèches : tirer. F : feu. G : étourdir. P : Panenka (puis tirez au milieu).</p>
+  </main>
+  <script src="audio.js"></script>
+  <script src="state.js"></script>
+  <script src="game.js"></script>
 </body>
+
 </html>
