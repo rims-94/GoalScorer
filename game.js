@@ -85,13 +85,13 @@ function resolve(shot) {
   const objective = G.goals >= roundTarget(Run.round) ? 1.5 : 1;
   const combo = 1 + s.combo * Math.min(G.streak, 10);
   const lucarne = shot.crit ? s.critMult * (1 + s.critBonus) : 1;
-  const pts = Math.round(10 * (1 + .2 * (Run.round - 1)) * lucarne * combo * s.multiplier * objective);
+  const pts = Math.round(goalBonus(Run.round) * lucarne * combo * s.multiplier * objective);
   G.goals++;
   G.streak++;
   Run.points += pts;
   AudioFX.goal(shot.crit);
   const label = shot.crit ? 'LUCARNE' : shot.panenka ? 'PANENKA' : shot.decoy !== null ? 'BLUFF' : 'BUT';
-  floatText(`${label} ! +${pts}`, shot.tx, shot.ty, shot.crit ? '#ffd23f' : '#ffffff');
+  floatText(`${label} ! +${money(pts)}`, clamp(shot.tx, 130, 670), shot.ty, shot.crit ? '#ffd23f' : '#ffffff');
 }
 
 const floatText = (text, x, y, color) => G.texts.push({ text, x, y, color, life: 1 });
@@ -350,9 +350,11 @@ function hud() {
   $('round').textContent = Run.round;
   $('goals').textContent = `${G.goals} / ${target}`;
   $('time').textContent = G.time.toFixed(1);
-  $('points').textContent = Run.points;
+  $('points').textContent = money(Run.points);
+  const contract = getContract(Run.round);
+  $('club').textContent = `${contract.club}, ${contract.title}`;
   $('division').textContent = div.name;
-  $('stats').textContent = `Attaque ${Math.round(s.attack * (G.fire.left > 0 ? s.fireMult : 1))}, série ${G.streak}, ${Save.sp} PS`;
+  $('stats').textContent = `Attaque ${Math.round(s.attack * (G.fire.left > 0 ? s.fireMult : 1))}, série ${G.streak}, ${Save.sp} 🏆`;
   $('badge').hidden = !(mode === 'play' && G.goals >= target);
   for (const b of $('zones').children) b.disabled = !playing || G.cooldown > 0 && s.cooldown > .4;
   for (const [id, label] of [['fire', 'Frappe en feu'], ['stun', 'Gardien étourdi'], ['panenka', 'Tir Panenka']]) {
@@ -363,10 +365,10 @@ function hud() {
   }
 }
 
-const permShop = () => `<h3>Boutique permanente : ${Save.sp} Points Spéciaux</h3><div class="shop">` +
+const permShop = () => `<h3>Salle des trophées : ${Save.sp} 🏆</h3><div class="shop">` +
   Object.entries(PERM).map(([k, u]) => {
     const cost = u.cost(Save.perm[k]);
-    return `<button data-perm="${k}" ${Save.sp < cost ? 'disabled' : ''}>${u.name} (niv. ${Save.perm[k]})<small>${u.desc}. Coût : ${cost} PS</small></button>`;
+    return `<button data-perm="${k}" ${Save.sp < cost ? 'disabled' : ''}>${u.name} (niv. ${Save.perm[k]})<small>${u.desc}. Coût : ${cost} 🏆</small></button>`;
   }).join('') + '</div>';
 
 const TW = 700, TH = 660;
@@ -412,7 +414,7 @@ let tipId = null, tipX = 0, tipY = 0, armed = null;
 function showTip(id, x, y) {
   tipId = id; tipX = x; tipY = y;
   const n = NODES[id], level = Run.levels[id], tip = $('tip');
-  const price = level >= n.max ? 'MAX' : `Coût : ${upgradeCost(id)} points`;
+  const price = level >= n.max ? 'MAX' : `Coût : ${money(upgradeCost(id))}`;
   tip.innerHTML = `<b>${n.name}</b><span>Niveau ${level}/${n.max}</span><span>${n.desc}</span><span>${price}</span>`;
   tip.hidden = false;
   const left = x + 16 + tip.offsetWidth > innerWidth ? x - tip.offsetWidth - 16 : x + 16;
@@ -445,12 +447,12 @@ $('overlay').addEventListener('focusin', e => {
 let gained = 0;
 function showOverlay() {
   let html = '';
-  if (mode === 'menu') html = `<h2>Du District à l’Europe</h2><p>Marquez l’objectif avant la fin du chrono.</p>${permShop()}<button data-action="start">Jouer la manche 1</button>`;
-  if (mode === 'shop') {
-    const next = getDivision(Run.round + 1);
-    html = `<h2>Manche ${Run.round} remportée</h2><p>${G.goals} buts. ${Run.points} points à dépenser.${gained ? ` +${gained} Points Spéciaux.` : ''}${next !== div ? ` Promotion : ${next.name} !` : ''}</p>${runShop()}<button data-action="next">Jouer la manche ${Run.round + 1}</button>`;
-  }
-  if (mode === 'over') html = `<h2>Game Over</h2><p>Manche ${Run.round} : ${G.goals} buts sur ${roundTarget(Run.round)} demandés.</p>${permShop()}<button data-action="restart">Recommencer en District</button>`;
+  const c = getContract(Run.round);
+  if (mode === 'menu') html = `<h2>Du District à l’Europe</h2><p>Marque l’objectif avant la fin du chrono. Les buts en plus rapportent 50 % de prime en bonus.</p>${permShop()}<button data-action="start">Commencer ma carrière</button>`;
+  if (mode === 'contract') html = `<div class="contract"><h2>${c.title}</h2><p><b>${c.club}</b></p><p>${c.story}</p><p class="bonus">${money(c.base)} par but</p><p>Plus ${money(20)} par but à chaque nouveau match sous ce contrat.</p><button data-action="sign">Signer le contrat</button></div>`;
+  if (mode === 'shop') html = `<h2>Manche ${Run.round} remportée</h2><p>${G.goals} buts. Solde : ${money(Run.points)}.${gained ? ` +${gained} 🏆` : ''}</p><h3>Entraînement</h3>${runShop()}<button data-action="next">Jouer la manche ${Run.round + 1}</button>`;
+  if (mode === 'over') html = `<h2>Contrat résilié</h2><p>Manche ${Run.round} : ${G.goals} buts sur ${roundTarget(Run.round)} demandés.</p>${permShop()}<button data-action="restart">Relancer ma carrière</button>`;
+
   const overlay = $('overlay'), previous = overlay.querySelector('.tree-wrap');
   const scrollX = previous?.scrollLeft, scrollY = overlay.scrollTop;
   overlay.innerHTML = html;
@@ -461,8 +463,15 @@ function showOverlay() {
     if (tipId) showTip(tipId, tipX, tipY);
   } else {
     armed = null;
+    overlay.scrollTop = 0;
     hideTip();
   }
+}
+
+function showContract() {
+  resetRound(); // affiche déjà le nouveau stade et le nouveau maillot
+  mode = 'contract';
+  showOverlay();
 }
 
 function start() {
@@ -494,6 +503,7 @@ $('overlay').addEventListener('click', e => {
   }
   if (action === 'next') Run.round++;
   if (action === 'restart') newRun();
+  if (action !== 'sign' && CONTRACTS.some(c => c.from === Run.round)) return showContract();
   start();
 });
 

@@ -9,6 +9,16 @@ const DIVISIONS = [
   { name: 'Coupe d’Europe', accent: '#8fa6ff', kit: '#f4f6ff', shorts: '#14206b', sky: ['#02021a', '#1b1360'], grass: ['#1f8a55', '#197647'], rows: 8, density: 1, lights: true, stars: true, tifo: true }
 ];
 const getDivision = round => DIVISIONS[Math.min(3, Math.floor((round - 1) / 5))];
+const CONTRACTS = [
+  { from: 1, club: 'FC Local', title: 'Contrat Amateur', base: 100, story: 'Tes primes financent tes entraînements.' },
+  { from: 6, club: 'US Rivière-Neuve', title: 'Contrat Fédéral', base: 200, story: 'Un recruteur t’a repéré. Le National t’attend.' },
+  { from: 11, club: 'Olympique des Lumières', title: 'Contrat Professionnel', base: 300, story: 'Les projecteurs de la Ligue 1 s’allument pour toi.' },
+  { from: 16, club: 'AS Constellation', title: 'Contrat Star', base: 400, story: 'L’Europe entière connaît ton nom.' }
+];
+const getContract = round => [...CONTRACTS].reverse().find(c => round >= c.from);
+// Prime du contrat + 20 par match joué sous ce contrat : même courbe qu'avant, x10
+const goalBonus = round => getContract(round).base + 20 * (round - getContract(round).from);
+const money = n => `${n.toLocaleString('fr-FR')} 🪙`;
 
 // axis : sens de la branche ('v' vertical, 'h' horizontal) ; x, y en %
 const node = (icon, name, desc, cost, growth, max, axis, x, y, unlocks = []) =>
@@ -34,9 +44,9 @@ const NODES = {
   hypnosis: node('💫', 'Hypnose', '+0,7 s d’étourdissement', 300, 2.2, 3, 'v', 50, 80.3, ['bluff']),
   bluff: node('🃏', 'Coup de bluff', '+5 % qu’il parte du mauvais côté', 500, 2, 4, 'v', 50, 90.9),
   // Économie (gauche)
-  bounty: node('💰', 'Prime de match', '+12 % de points par but', 90, 1.85, 8, 'h', 40.7, 50, ['combo', 'tickets']),
+  bounty: node('💰', 'Prime de match', '+12 % de prime par but', 90, 1.85, 8, 'h', 40.7, 50, ['combo', 'tickets']),
   combo: node('🔗', 'Combo de buts', '+3 % par but consécutif (10 max)', 250, 2, 5, 'h', 30.7, 50, ['hunter']),
-  tickets: node('🎟️', 'Billetterie', '+40 points par manche gagnée', 180, 2, 5, 'h', 30.7, 39.4),
+  tickets: node('🎟️', 'Billetterie', '+400 🪙 par manche gagnée', 180, 2, 5, 'h', 30.7, 39.4),
   hunter: node('🏹', 'Chasseur de lucarnes', '+40 % sur les lucarnes', 500, 2.2, 4, 'h', 20.7, 50)
 };
 const ROOTS = ['power', 'rate', 'pressure', 'bounty'];
@@ -48,7 +58,7 @@ const isUnlocked = id => ROOTS.includes(id) ||
 const PERM = {
   academy: { name: 'Centre de formation', desc: '+5 Attaque au départ', cost: l => 1 + 2 * l },
   time: { name: 'Temps additionnel', desc: '+1 s de chrono', cost: l => 1 + 2 * l },
-  sponsor: { name: 'Sponsoring', desc: '+25 % de points', cost: l => 2 + 3 * l }
+  sponsor: { name: 'Sponsoring', desc: '+25 % de primes', cost: l => 2 + 3 * l }
 };
 
 const Save = { sp: 0, perm: { academy: 0, time: 0, sponsor: 0 } };
@@ -74,7 +84,7 @@ function getStats() {
     attack: (20 + 5 * p.academy + 5 * l.power) * (1 + .04 * l.boots),
     heavy: .06 * l.heavy + .03 * l.video,
     recharge: 1 - .08 * l.focus,
-    tickets: 40 * l.tickets,
+    tickets: 400 * l.tickets,
     fireTime: l.mastery ? 7 : 5,
     fireMult: l.mastery ? 1.75 : 1.5,
     cooldown: 1 - .07 * l.rate,
@@ -96,7 +106,7 @@ const keeperStrength = r => 22 + (r - 1) * 10 + Math.floor((r - 1) / 5) * 8;
 
 const ZONES = { left: 285, middle: 400, right: 515 };
 const zoneOf = x => x < 343 ? 'left' : x > 457 ? 'right' : 'middle';
-const upgradeCost = k => Math.round(UPGRADES[k].cost * Math.pow(UPGRADES[k].growth, Run.levels[k]));
+const upgradeCost = k => Math.round(10 * UPGRADES[k].cost * Math.pow(UPGRADES[k].growth, Run.levels[k]));
 
 function buyUpgrade(k) {
   const cost = upgradeCost(k);
