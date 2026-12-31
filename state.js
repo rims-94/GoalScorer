@@ -10,48 +10,40 @@ const DIVISIONS = [
 ];
 const getDivision = round => DIVISIONS[Math.min(3, Math.floor((round - 1) / 5))];
 
-const node = (id, name, desc, cost, growth, max) => ({ id, name, desc, cost, growth, max });
+// axis : sens de la branche ('v' vertical, 'h' horizontal) ; x, y en %
+const node = (icon, name, desc, cost, growth, max, axis, x, y, unlocks = []) =>
+  ({ icon, name, desc, cost, growth, max, axis, x, y, unlocks });
 
-const TREE = [
-  {
-    name: 'Frappe', nodes: [
-      node('power', 'Puissance de base', '+5 Attaque', 80, 1.8, 8),
-      node('heavy', 'Frappe lourde', 'Gardien -6 % efficace, même proche', 220, 2, 5),
-      node('fire', 'Frappe en feu', 'Bonus actif : +50 % Attaque, 5 s', 400, 1, 1),
-      node('mastery', 'Maîtrise du feu', 'Feu : +2 s et +75 % Attaque', 900, 1, 1)
-    ]
-  },
-  {
-    name: 'Technique', nodes: [
-      node('rate', 'Cadence de tir', '-0,07 s de recharge', 100, 1.9, 6),
-      node('precision', 'Précision chirurgicale', '+3 % de lucarne sur les côtés', 200, 1.9, 6),
-      node('curl', 'Tir enroulé', 'Lucarnes x4 au lieu de x3', 600, 1, 1),
-      node('panenka', 'Tir Panenka', 'Bonus actif : lob au milieu', 900, 1, 1)
-    ]
-  },
-  {
-    name: 'Mental', nodes: [
-      node('pressure', 'Pression psychologique', 'Gardien -5 % de vitesse', 90, 1.85, 5),
-      node('stun', 'Gardien étourdi', 'Bonus actif : gardien affaibli, 4 s', 400, 1, 1),
-      node('hypnosis', 'Hypnose', '+0,7 s d’étourdissement', 300, 2.2, 3),
-      node('bluff', 'Coup de bluff', '+5 % qu’il parte du mauvais côté', 500, 2, 4)
-    ]
-  },
-  {
-    name: 'Économie', nodes: [
-      node('bounty', 'Prime de match', '+12 % de points par but', 90, 1.85, 8),
-      node('combo', 'Combo de buts', '+3 % par but consécutif (10 max)', 250, 2, 5),
-      node('hunter', 'Chasseur de lucarnes', '+40 % sur les lucarnes', 500, 2.2, 4)
-    ]
-  }
-];
-const UPGRADES = Object.fromEntries(TREE.flatMap(b => b.nodes.map(n => [n.id, n])));
+const NODES = {
+  // Frappe (haut)
+  power: node('⚽', 'Puissance de base', '+5 Attaque', 80, 1.8, 8, 'v', 50, 40.9, ['heavy', 'boots']),
+  heavy: node('🦵', 'Frappe lourde', 'Gardien -6 % efficace, même proche', 220, 2, 5, 'v', 50, 30.3, ['fire']),
+  boots: node('👟', 'Crampons en acier', '+4 % d’Attaque totale', 200, 2, 5, 'v', 61.4, 30.3),
+  fire: node('🔥', 'Frappe en feu', 'Bonus actif : +50 % Attaque, 5 s', 400, 1, 1, 'v', 50, 19.7, ['mastery']),
+  mastery: node('🌋', 'Maîtrise du feu', 'Feu : +2 s et +75 % Attaque', 900, 1, 1, 'v', 50, 9.1),
+  // Technique (droite)
+  rate: node('⚡', 'Cadence de tir', '-0,07 s de recharge', 100, 1.9, 6, 'h', 59.3, 50, ['precision', 'focus']),
+  precision: node('🎯', 'Précision chirurgicale', '+3 % de lucarne sur les côtés', 200, 1.9, 6, 'h', 69.3, 50, ['curl']),
+  focus: node('🧊', 'Sang-froid', 'Bonus actifs : recharge -8 %', 250, 2, 3, 'h', 69.3, 60.6),
+  curl: node('🌀', 'Tir enroulé', 'Lucarnes x4 au lieu de x3', 600, 1, 1, 'h', 79.3, 50, ['panenka']),
+  panenka: node('🥄', 'Tir Panenka', 'Bonus actif : lob au milieu', 900, 1, 1, 'h', 89.3, 50),
+  // Mental (bas)
+  pressure: node('🧠', 'Pression psychologique', 'Gardien -5 % de vitesse', 90, 1.85, 5, 'v', 50, 59.1, ['stun', 'video']),
+  stun: node('🧤', 'Gardien étourdi', 'Bonus actif : gardien affaibli, 4 s', 400, 1, 1, 'v', 50, 69.7, ['hypnosis']),
+  video: node('📹', 'Analyse vidéo', 'Gardien -3 % efficace', 220, 2, 3, 'v', 38.6, 69.7),
+  hypnosis: node('💫', 'Hypnose', '+0,7 s d’étourdissement', 300, 2.2, 3, 'v', 50, 80.3, ['bluff']),
+  bluff: node('🃏', 'Coup de bluff', '+5 % qu’il parte du mauvais côté', 500, 2, 4, 'v', 50, 90.9),
+  // Économie (gauche)
+  bounty: node('💰', 'Prime de match', '+12 % de points par but', 90, 1.85, 8, 'h', 40.7, 50, ['combo', 'tickets']),
+  combo: node('🔗', 'Combo de buts', '+3 % par but consécutif (10 max)', 250, 2, 5, 'h', 30.7, 50, ['hunter']),
+  tickets: node('🎟️', 'Billetterie', '+40 points par manche gagnée', 180, 2, 5, 'h', 30.7, 39.4),
+  hunter: node('🏹', 'Chasseur de lucarnes', '+40 % sur les lucarnes', 500, 2.2, 4, 'h', 20.7, 50)
+};
+const ROOTS = ['power', 'rate', 'pressure', 'bounty'];
+const UPGRADES = NODES;
 
-function isUnlocked(id) {
-  const nodes = TREE.find(b => b.nodes.some(n => n.id === id)).nodes;
-  const i = nodes.findIndex(n => n.id === id);
-  return i === 0 || Run.levels[nodes[i - 1].id] > 0;
-}
+const isUnlocked = id => ROOTS.includes(id) ||
+  Object.entries(NODES).some(([parent, n]) => n.unlocks.includes(id) && Run.levels[parent] > 0);
 
 const PERM = {
   academy: { name: 'Centre de formation', desc: '+5 Attaque au départ', cost: l => 1 + 2 * l },
@@ -79,8 +71,10 @@ newRun();
 function getStats() {
   const l = Run.levels, p = Save.perm;
   return {
-    attack: 20 + 5 * p.academy + 5 * l.power,
-    heavy: .06 * l.heavy,
+    attack: (20 + 5 * p.academy + 5 * l.power) * (1 + .04 * l.boots),
+    heavy: .06 * l.heavy + .03 * l.video,
+    recharge: 1 - .08 * l.focus,
+    tickets: 40 * l.tickets,
     fireTime: l.mastery ? 7 : 5,
     fireMult: l.mastery ? 1.75 : 1.5,
     cooldown: 1 - .07 * l.rate,

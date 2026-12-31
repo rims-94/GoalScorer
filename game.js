@@ -100,6 +100,7 @@ function useSkill(name) {
   if (mode !== 'play' || G.time <= 0 || !Run.levels[name] || G[name].cd > 0) return;
   const s = getStats();
   [G[name].left, G[name].cd] = { fire: [s.fireTime, 15], stun: [s.stunTime, 18], panenka: [6, 20] }[name];
+  G[name].cd *= s.recharge;
   AudioFX.powerup();
 }
 
@@ -368,12 +369,78 @@ const permShop = () => `<h3>Boutique permanente : ${Save.sp} Points Spéciaux</h
     return `<button data-perm="${k}" ${Save.sp < cost ? 'disabled' : ''}>${u.name} (niv. ${Save.perm[k]})<small>${u.desc}. Coût : ${cost} PS</small></button>`;
   }).join('') + '</div>';
 
-const runShop = () => '<div class="tree">' + TREE.map(branch =>
-  `<div class="branch"><h3>${branch.name}</h3>` + branch.nodes.filter(n => isUnlocked(n.id)).map(n => {
-    const level = Run.levels[n.id], max = level >= n.max, cost = upgradeCost(n.id);
-    return `<button class="node ${level ? 'owned' : ''}" data-buy="${n.id}" ${max || Run.points < cost ? 'disabled' : ''}>${n.name} ${level}/${n.max}<small>${n.desc}. ${max ? 'Maximum atteint' : cost + ' pts'}</small></button>`;
-  }).join('') + '</div>'
-).join('') + '</div>';
+const TW = 700, TH = 660;
+const pos = n => [n.x * TW / 100, n.y * TH / 100];
+
+function runShop() {
+  const shown = Object.keys(NODES).filter(isUnlocked);
+  const link = d => `<path d="${d}" marker-end="url(#arrow)"/>`;
+  let lines = ROOTS.map(id => {
+    const [x, y] = pos(NODES[id]);
+    const dx = Math.sign(Math.round(x - TW / 2)), dy = Math.sign(Math.round(y - TH / 2));
+    return link(`M${TW / 2} ${TH / 2} L${x - dx * 30} ${y - dy * 30}`);
+  }).join('');
+
+  for (const id of shown.filter(k => Run.levels[k] > 0)) {
+    const parent = NODES[id], [x1, y1] = pos(parent);
+    for (const child of parent.unlocks) {
+      const [x2, y2] = pos(NODES[child]);
+      if (parent.axis === 'v') {
+        const s = Math.sign(y2 - y1);
+        lines += link(`M${x1} ${y1 + s * 27} V${y1 + s * 35} H${x2} V${y2 - s * 30}`);
+      } else {
+        const s = Math.sign(x2 - x1);
+        lines += link(`M${x1 + s * 27} ${y1} H${x1 + s * 35} V${y2} H${x2 - s * 30}`);
+      }
+    }
+  }
+
+  const nodes = shown.map(id => {
+    const n = NODES[id], level = Run.levels[id];
+    const locked = level >= n.max || Run.points < upgradeCost(id);
+    return `<button class="node ${level ? 'owned' : ''} ${locked ? 'locked' : ''}" data-buy="${id}" aria-label="${n.name}, niveau ${level} sur ${n.max}" style="left:${n.x}%;top:${n.y}%"><i>${n.icon}</i><small>${level}/${n.max}</small></button>`;
+  }).join('');
+
+  return `<div class="tree-wrap"><div class="radial">
+    <svg width="${TW}" height="${TH}"><defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8Z"/></marker></defs>${lines}</svg>
+    <span class="hub">⭐</span>${nodes}</div></div>`;
+}
+
+/* Infobulle */
+let tipId = null, tipX = 0, tipY = 0, armed = null;
+
+function showTip(id, x, y) {
+  tipId = id; tipX = x; tipY = y;
+  const n = NODES[id], level = Run.levels[id], tip = $('tip');
+  const price = level >= n.max ? 'MAX' : `Coût : ${upgradeCost(id)} points`;
+  tip.innerHTML = `<b>${n.name}</b><span>Niveau ${level}/${n.max}</span><span>${n.desc}</span><span>${price}</span>`;
+  tip.hidden = false;
+  const left = x + 16 + tip.offsetWidth > innerWidth ? x - tip.offsetWidth - 16 : x + 16;
+  tip.style.left = Math.max(4, left) + 'px';
+  tip.style.top = Math.max(4, Math.min(y + 12, innerHeight - tip.offsetHeight - 4)) + 'px';
+}
+function hideTip() { tipId = null; $('tip').hidden = true; }
+
+// Écran tactile : 1er toucher = infobulle, 2e toucher = achat
+function firstTap(button, e) {
+  const id = button.dataset.buy;
+  if (!id || !matchMedia('(hover: none)').matches || armed === id) return false;
+  armed = id;
+  showTip(id, e.clientX, e.clientY);
+  return true;
+}
+
+$('overlay').addEventListener('pointermove', e => {
+  const b = e.target.closest('[data-buy]');
+  b ? showTip(b.dataset.buy, e.clientX, e.clientY) : hideTip();
+});
+$('overlay').addEventListener('pointerleave', hideTip);
+$('overlay').addEventListener('scroll', hideTip, true);
+$('overlay').addEventListener('focusin', e => {
+  if (!e.target.dataset.buy) return;
+  const r = e.target.getBoundingClientRect();
+  showTip(e.target.dataset.buy, r.right, r.top);
+});
 
 let gained = 0;
 function showOverlay() {
@@ -384,7 +451,18 @@ function showOverlay() {
     html = `<h2>Manche ${Run.round} remportée</h2><p>${G.goals} buts. ${Run.points} points à dépenser.${gained ? ` +${gained} Points Spéciaux.` : ''}${next !== div ? ` Promotion : ${next.name} !` : ''}</p>${runShop()}<button data-action="next">Jouer la manche ${Run.round + 1}</button>`;
   }
   if (mode === 'over') html = `<h2>Game Over</h2><p>Manche ${Run.round} : ${G.goals} buts sur ${roundTarget(Run.round)} demandés.</p>${permShop()}<button data-action="restart">Recommencer en District</button>`;
-  $('overlay').innerHTML = html;
+  const overlay = $('overlay'), previous = overlay.querySelector('.tree-wrap');
+  const scrollX = previous?.scrollLeft, scrollY = overlay.scrollTop;
+  overlay.innerHTML = html;
+  const wrap = overlay.querySelector('.tree-wrap');
+  if (wrap) {
+    wrap.scrollLeft = scrollX ?? (wrap.scrollWidth - wrap.clientWidth) / 2;
+    overlay.scrollTop = scrollY;
+    if (tipId) showTip(tipId, tipX, tipY);
+  } else {
+    armed = null;
+    hideTip();
+  }
 }
 
 function start() {
@@ -399,6 +477,7 @@ function endRound() {
   gained = 0;
   if (G.goals >= roundTarget(Run.round)) {
     mode = 'shop';
+    Run.points += getStats().tickets;
     if (Run.round % 5 === 0) { gained = Math.floor(Run.round / 5); Save.sp += gained; persist(); }
   } else mode = 'over';
   G.texts = []; G.flames = [];
@@ -407,7 +486,7 @@ function endRound() {
 
 $('overlay').addEventListener('click', e => {
   const button = e.target.closest('button');
-  if (!button) return;
+  if (!button || firstTap(button, e)) return;
   const { buy, perm, action } = button.dataset;
   if (buy || perm) {
     if (buy ? buyUpgrade(buy) : buyPerm(perm)) { AudioFX.buy(); showOverlay(); }

@@ -38,13 +38,18 @@ canvas { display: block; width: 100%; height: auto; }
 }
 
 #overlay { position: fixed; z-index: 5; }
-.tree { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; align-items: start; max-width: 900px; margin: 12px auto; }
-.branch { display: flex; flex-direction: column; }
-.branch h3 { margin: 0 0 8px; }
-.node { position: relative; background: var(--panel); color: var(--chalk); border: 2px solid var(--accent); }
-.node small { display: block; font: 400 13px Barlow, sans-serif; }
+.tree-wrap { overflow: auto; margin: 10px 0; }
+.radial { position: relative; width: 700px; height: 660px; margin: auto; }
+.radial svg { position: absolute; inset: 0; }
+.radial path { fill: none; stroke: var(--accent); stroke-width: 3; }
+.radial marker path { fill: var(--accent); stroke: none; }
+.hub { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 20px; }
+.node { position: absolute; width: 54px; height: 54px; padding: 0; transform: translate(-50%, -50%); background: var(--panel); color: var(--chalk); border: 2px solid var(--accent); }
+.node i { display: block; font-style: normal; font-size: 24px; line-height: 30px; }
+.node small { display: block; font: 600 12px Barlow, sans-serif; }
 .node.owned { border-color: var(--card); }
-.node + .node { margin-top: 24px; }
-.node + .node::before { content: ""; position: absolute; left: 50%; bottom: 100%; height: 18px; border-left: 3px solid var(--accent); transform: translateX(-50%); }
-.node + .node::after { content: ""; position: absolute; left: 50%; bottom: 100%; border: 6px solid transparent; border-top-color: var(--accent); border-bottom: 0; transform: translateX(-50%); }
-@media (max-width: 700px) { .tree { grid-template-columns: repeat(2, 1fr); } }
+.node.locked i { opacity: .45; }
+#tip { position: fixed; z-index: 10; width: 220px; padding: 10px; background: #000; border: 1px solid var(--accent); border-radius: 6px; text-align: left; pointer-events: none; }
+#tip[hidden] { display: none; }
+#tip b, #tip span { display: block; }
+#tip b { color: var(--card); }
