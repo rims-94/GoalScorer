@@ -16,7 +16,7 @@ function resetRound() {
   div = getDivision(Run.round);
   G = {
     time: getStats().duration, goals: 0, cooldown: 0, shots: [], texts: [], flames: [],
-    fire: { left: 0, cd: 0 }, stun: { left: 0, cd: 0 }, panenka: { left: 0, cd: 0 }, streak: 0,
+    fire: { left: 0, cd: 0 }, stun: { left: 0, cd: 0 }, panenka: { left: 0, cd: 0 }, streak: 0, momentum: 0, hot: 0, idle: 0,
     kick: 9, keeperX: 400, phase: 0, dive: null
   };
   document.documentElement.style.setProperty('--accent', div.accent);
@@ -53,10 +53,12 @@ function shoot(zone) {
     goal = crit || Math.random() < clamp(attack / (attack + keeper), .05, .93);
   }
 
-  G.cooldown = s.cooldown;
+  G.cooldown = s.cooldown * (G.hot > 0 ? s.hotRate : 1);
+  G.idle = 0;
   G.kick = 0;
   G.shots.push({
     t: -.14, crit, fire, goal, decoy, panenka,
+    hot: G.hot > 0,
     tx: crit ? (zone === 'left' ? 246 : 554) : panenka ? 400 : ZONES[zone] + rand(-30, 30),
     ty: crit ? 165 : panenka ? 200 : rand(168, 272)
   });
@@ -74,7 +76,26 @@ function launch(shot) {
   AudioFX.shoot();
 }
 
+function updateMomentum(shot) {
+  if (G.hot > 0 || shot.hot) return; // les tirs du Temps fort ne rechargent pas la jauge
+  const s = getStats();
+  G.idle = 0;
+  if (!shot.goal) {
+    G.momentum = Math.max(0, G.momentum - s.momentumLoss);
+    return;
+  }
+  const extra = shot.crit || shot.panenka ? 10 : 0;
+  G.momentum = Math.min(100, G.momentum + s.momentumGain + extra);
+  if (G.momentum === 100 && G.time > 0) {
+    G.hot = s.hotTime;
+    G.cooldown = Math.min(G.cooldown, .15);
+    AudioFX.powerup();
+    floatText('TEMPS FORT !', 400, 330, '#ff9d2e');
+  }
+}
+
 function resolve(shot) {
+  updateMomentum(shot);
   if (!shot.goal) {
     G.streak = 0;
     AudioFX.save();
@@ -85,7 +106,7 @@ function resolve(shot) {
   const objective = G.goals >= roundTarget(Run.round) ? 1.5 : 1;
   const combo = 1 + s.combo * Math.min(G.streak, 10);
   const lucarne = shot.crit ? s.critMult * (1 + s.critBonus) : 1;
-  const pts = Math.round(goalBonus(Run.round) * lucarne * combo * s.multiplier * objective);
+  const pts = Math.round(goalBonus(Run.round) * lucarne * combo * s.multiplier * objective * (shot.hot ? 1 + s.fervor : 1));
   G.goals++;
   G.streak++;
   Run.points += pts;
@@ -112,6 +133,14 @@ function update(dt) {
   G.cooldown = Math.max(0, G.cooldown - dt);
   for (const s of [G.fire, G.stun, G.panenka]) { s.left = Math.max(0, s.left - dt); s.cd = Math.max(0, s.cd - dt); }
   G.kick += dt;
+  G.idle += dt;
+  if (G.hot > 0) {
+    G.hot = Math.max(0, G.hot - dt);
+    if (G.hot === 0) G.momentum = 0;
+  } else {
+    const s = getStats();
+    if (G.idle > s.idleDelay) G.momentum = Math.max(0, G.momentum - s.momentumDecay * dt);
+  }
   // Patrouille continue, même pendant l'animation de plongeon
   const speed = 1.15 + Math.min(Run.round - 1, 24) * .06;
   G.phase += dt * speed * getStats().speed * (G.stun.left > 0 ? .35 : 1);
@@ -327,6 +356,16 @@ function drawBall(p, spin) {
 
 function draw() {
   ctx.drawImage(bg, 0, 0);
+  if (G.hot > 0) {
+    const glow = ctx.createRadialGradient(400, 370, 40, 400, 370, 420);
+    glow.addColorStop(0, `rgba(255,170,30,${.35 + .12 * Math.sin(clock * 10)})`);
+    glow.addColorStop(1, 'rgba(255,80,0,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 233, 800, 267);
+    ctx.strokeStyle = '#ff8a00';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, 792, 492);
+  }
   drawKeeper();
   for (const f of G.flames) oval(f.x, f.y, 10 * f.life, 13 * f.life, `rgba(255,${Math.round(60 + 170 * f.life)},20,${f.life})`);
   for (const s of G.shots) if (s.launched) drawBall(ballPos(s), s.t * 18);
@@ -356,19 +395,24 @@ function hud() {
   $('division').textContent = div.name;
   $('stats').textContent = `Attaque ${Math.round(s.attack * (G.fire.left > 0 ? s.fireMult : 1))}, série ${G.streak}, ${Save.sp} 🏆`;
   $('badge').hidden = !(mode === 'play' && G.goals >= target);
-  for (const b of $('zones').children) b.disabled = !playing || G.cooldown > 0 && s.cooldown > .4;
+  for (const b of $('zones').children) b.disabled = !playing || G.cooldown > 0 && G.hot <= 0;
   for (const [id, label] of [['fire', 'Frappe en feu'], ['stun', 'Gardien étourdi'], ['panenka', 'Tir Panenka']]) {
     const k = G[id];
     $(id).hidden = !Run.levels[id];
     $(id).disabled = !playing || k.cd > 0;
     $(id).textContent = k.left > 0 ? `${label} (actif ${Math.ceil(k.left)} s)` : k.cd > 0 ? `${label} (${Math.ceil(k.cd)} s)` : label;
   }
+  const level = G.hot > 0 ? 100 * G.hot / s.hotTime : G.momentum;
+  $('momentum').classList.toggle('hot', G.hot > 0);
+  $('momentum').setAttribute('aria-valuenow', Math.round(level));
+  $('momentum-fill').style.width = level + '%';
+  $('momentum-label').textContent = G.hot > 0 ? `ZONE CHAUDE ! ${G.hot.toFixed(1)} s` : `Momentum ${Math.round(G.momentum)} %`;
 }
 
 const permShop = () => `<h3>Salle des trophées : ${Save.sp} 🏆</h3><div class="shop">` +
   Object.entries(PERM).map(([k, u]) => {
-    const cost = u.cost(Save.perm[k]);
-    return `<button data-perm="${k}" ${Save.sp < cost ? 'disabled' : ''}>${u.name} (niv. ${Save.perm[k]})<small>${u.desc}. Coût : ${cost} 🏆</small></button>`;
+    const level = Save.perm[k], cost = u.cost(level), max = level >= (u.max ?? Infinity);
+    return `<button data-perm="${k}" ${max || Save.sp < cost ? 'disabled' : ''}>${u.name} (niv. ${level})<small>${u.desc}. ${max ? 'Maximum atteint' : 'Coût : ' + cost + ' 🏆'}</small></button>`;
   }).join('') + '</div>';
 
 const TW = 700, TH = 660;
@@ -484,6 +528,8 @@ function start() {
 function endRound() {
   AudioFX.whistle();
   gained = 0;
+  G.hot = 0;
+  G.momentum = 0;
   if (G.goals >= roundTarget(Run.round)) {
     mode = 'shop';
     Run.points += getStats().tickets;

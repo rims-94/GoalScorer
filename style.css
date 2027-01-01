@@ -316,3 +316,34 @@ canvas {
   background: var(--night);
   color: var(--chalk);
 }
+
+#momentum {
+  position: relative;
+  height: 20px;
+  margin-bottom: 6px;
+  background: #000;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+#momentum-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+}
+
+#momentum-label {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  font: 800 14px/20px 'Barlow Condensed', sans-serif;
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+
+#momentum.hot #momentum-fill {
+  background: #ff6a00;
+}
+
+#momentum.hot {
+  box-shadow: 0 0 12px #ff6a00;
+}

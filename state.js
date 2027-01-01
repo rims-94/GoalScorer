@@ -26,11 +26,14 @@ const node = (icon, name, desc, cost, growth, max, axis, x, y, unlocks = []) =>
 
 const NODES = {
   // Frappe (haut)
-  power: node('⚽', 'Puissance de base', '+5 Attaque', 80, 1.8, 8, 'v', 50, 40.9, ['heavy', 'boots']),
+  power: node('⚽', 'Puissance de base', '+5 Attaque', 80, 1.8, 8, 'v', 50, 40.9, ['heavy', 'boots', 'killer']),
   heavy: node('🦵', 'Frappe lourde', 'Gardien -6 % efficace, même proche', 220, 2, 5, 'v', 50, 30.3, ['fire']),
   boots: node('👟', 'Crampons en acier', '+4 % d’Attaque totale', 200, 2, 5, 'v', 61.4, 30.3),
   fire: node('🔥', 'Frappe en feu', 'Bonus actif : +50 % Attaque, 5 s', 400, 1, 1, 'v', 50, 19.7, ['mastery']),
   mastery: node('🌋', 'Maîtrise du feu', 'Feu : +2 s et +75 % Attaque', 900, 1, 1, 'v', 50, 9.1),
+  killer: node('🦈', 'Instinct de tueur', 'Momentum : +3 par but, -12 % de perte sur arrêt', 150, 1.9, 5, 'v', 38.6, 30.3, ['zone', 'fervor']),
+  zone: node('🌡️', 'Zone chaude', 'Temps fort : +1,5 s et recharge encore réduite', 450, 2.2, 2, 'v', 38.6, 19.7),
+  fervor: node('📣', 'Ferveur payante', '+20 % de 🪙 pendant le Temps fort', 300, 2, 3, 'v', 27.2, 19.7),
   // Technique (droite)
   rate: node('⚡', 'Cadence de tir', '-0,07 s de recharge', 100, 1.9, 6, 'h', 59.3, 50, ['precision', 'focus']),
   precision: node('🎯', 'Précision chirurgicale', '+3 % de lucarne sur les côtés', 200, 1.9, 6, 'h', 69.3, 50, ['curl']),
@@ -49,6 +52,15 @@ const NODES = {
   tickets: node('🎟️', 'Billetterie', '+400 🪙 par manche gagnée', 180, 2, 5, 'h', 30.7, 39.4),
   hunter: node('🏹', 'Chasseur de lucarnes', '+40 % sur les lucarnes', 500, 2.2, 4, 'h', 20.7, 50)
 };
+// Nouveaux [coût, croissance] ; upgradeCost applique toujours le x10
+const TUNING = {
+  power: [40, 1.5], heavy: [110, 1.65], boots: [100, 1.65], fire: [220, 1], mastery: [750, 1],
+  killer: [70, 1.6], zone: [300, 2], fervor: [180, 1.7],
+  rate: [55, 1.6], precision: [100, 1.6], focus: [120, 1.65], curl: [450, 1], panenka: [800, 1],
+  pressure: [45, 1.55], stun: [220, 1], video: [110, 1.65], hypnosis: [160, 1.8], bluff: [350, 1.9],
+  bounty: [45, 1.55], combo: [120, 1.65], tickets: [90, 1.65], hunter: [300, 1.9]
+};
+for (const [id, [cost, growth]] of Object.entries(TUNING)) Object.assign(NODES[id], { cost, growth });
 const ROOTS = ['power', 'rate', 'pressure', 'bounty'];
 const UPGRADES = NODES;
 
@@ -58,10 +70,11 @@ const isUnlocked = id => ROOTS.includes(id) ||
 const PERM = {
   academy: { name: 'Centre de formation', desc: '+5 Attaque au départ', cost: l => 1 + 2 * l },
   time: { name: 'Temps additionnel', desc: '+1 s de chrono', cost: l => 1 + 2 * l },
-  sponsor: { name: 'Sponsoring', desc: '+25 % de primes', cost: l => 2 + 3 * l }
+  sponsor: { name: 'Sponsoring', desc: '+25 % de primes', cost: l => 2 + 3 * l },
+  mental: { name: 'Préparation mentale', desc: '+2 Momentum par but, jauge plus stable', cost: l => 1 + l, max: 5 }
 };
 
-const Save = { sp: 0, perm: { academy: 0, time: 0, sponsor: 0 } };
+const Save = { sp: 0, perm: { academy: 0, time: 0, sponsor: 0, mental: 0 } };
 try {
   const data = JSON.parse(localStorage.getItem(SAVE_KEY));
   if (data) { Save.sp = data.sp || 0; Object.assign(Save.perm, data.perm); }
@@ -95,18 +108,24 @@ function getStats() {
     stunTime: 4 + .7 * l.hypnosis,
     bluff: .05 * l.bluff,
     combo: .03 * l.combo,
+    momentumGain: 9 + 2 * l.killer + p.mental,
+    momentumLoss: 20 * (1 - .12 * l.killer) * (1 - .1 * p.mental),
+    momentumDecay: 8 * (1 - .1 * p.mental),
+    idleDelay: 1.5 + .2 * p.mental,
+    hotRate: .55 - .08 * l.zone,
+    hotRate: .4 - .08 * l.zone,   // multiplicateur de recharge
+    fervor: .2 * l.fervor,
     multiplier: (1 + .12 * l.bounty) * (1 + .25 * p.sponsor),
     duration: 20 + p.time
   };
 }
 
-const roundTarget = r => 4 + Math.floor((r - 1) * 1.2);
-// +10 par manche, et un palier de +8 à chaque nouvelle division
-const keeperStrength = r => 22 + (r - 1) * 10 + Math.floor((r - 1) / 5) * 8;
+const roundTarget = r => 4 + Math.floor((r - 1) * 1.3);
+const keeperStrength = r => 24 + 10 * Math.min(r - 1, 4) + 8 * Math.max(0, r - 5);
 
 const ZONES = { left: 285, middle: 400, right: 515 };
 const zoneOf = x => x < 343 ? 'left' : x > 457 ? 'right' : 'middle';
-const upgradeCost = k => Math.round(10 * UPGRADES[k].cost * Math.pow(UPGRADES[k].growth, Run.levels[k]));
+const upgradeCost = k => Math.round(13 * UPGRADES[k].cost * Math.pow(UPGRADES[k].growth, Run.levels[k]));
 
 function buyUpgrade(k) {
   const cost = upgradeCost(k);
@@ -118,7 +137,7 @@ function buyUpgrade(k) {
 
 function buyPerm(k) {
   const cost = PERM[k].cost(Save.perm[k]);
-  if (Save.sp < cost) return false;
+  if (Save.perm[k] >= (PERM[k].max ?? Infinity) || Save.sp < cost) return false;
   Save.sp -= cost;
   Save.perm[k]++;
   persist();
