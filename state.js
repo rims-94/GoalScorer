@@ -113,7 +113,7 @@ function getStats() {
     momentumDecay: 8 * (1 - .1 * p.mental),
     idleDelay: 1.5 + .2 * p.mental,
     hotRate: .55 - .08 * l.zone,
-    hotRate: .4 - .08 * l.zone,   // multiplicateur de recharge
+    hotTime: 4.5 + 1.5 * l.zone,
     fervor: .2 * l.fervor,
     multiplier: (1 + .12 * l.bounty) * (1 + .25 * p.sponsor),
     duration: 20 + p.time
