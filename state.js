@@ -84,14 +84,55 @@ function persist() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(Save)); } catch (e) { /* stockage bloqué */ }
 }
 
+const TIERS = ['Amateur', 'Club', 'Pro', 'Légende'];
+const PRICES = [0, 1500, 4500, 12000];
+// Couleur null (Amateur) : on garde les couleurs de la division
+const slot = (name, stat, values, colors) => ({
+  name,
+  items: TIERS.map((tier, i) => ({
+    tier, name: `${name} ${tier}`, price: PRICES[i], color: colors[i], bonus: { [stat]: values[i] }
+  }))
+});
+const GEAR = {
+  boots: slot('Chaussures', 'attack', [0, 2, 4, 7], [null, '#1e6bff', '#ff2d55', '#ffd23f']),
+  shorts: slot('Short', 'cooldown', [0, .02, .04, .06], [null, '#2b2f38', '#7b2ff7', '#d4af37']),
+  socks: slot('Chaussettes', 'momentum', [0, 1, 2, 3], [null, '#ff8a00', '#00c2a8', '#d4af37']),
+  jersey: slot('Maillot', 'coins', [0, .05, .1, .18], [null, '#12805c', '#6d1b7b', '#f5c542']),
+  shinguards: slot('Protège-tibias', 'resist', [0, .02, .04, .06], [null, '#9aa4b2', '#222831', '#ffd23f']),
+  ball: slot('Ballon', 'crit', [0, .01, .02, .04], [null, '#ff5a00', '#009dcc', '#c79a00'])
+};
+const perSlot = value => Object.fromEntries(Object.keys(GEAR).map(k => [k, value()]));
+const equipped = k => GEAR[k].items[Run.equippedGear[k]];
+
+function gearBonus() {
+  const total = { attack: 0, cooldown: 0, momentum: 0, coins: 0, resist: 0, crit: 0 };
+  for (const k of Object.keys(GEAR))
+    for (const [stat, v] of Object.entries(equipped(k).bonus)) total[stat] += v;
+  return total;
+}
+
+function equipGear(k, i) {
+  if (!Run.ownedGear[k].includes(i)) return false;
+  Run.equippedGear[k] = i;
+  return true;
+}
+
+function buyGear(k, i) {
+  const price = GEAR[k].items[i].price;
+  if (Run.ownedGear[k].includes(i) || Run.points < price) return false;
+  Run.points -= price;
+  Run.ownedGear[k].push(i);
+  return equipGear(k, i);
+}
+
 let Run;
 function newRun() {
   const levels = Object.fromEntries(Object.keys(UPGRADES).map(k => [k, 0]));
-  Run = { round: 1, points: 0, levels };
+  Run = { round: 1, points: 0, levels, ownedGear: perSlot(() => [0]), equippedGear: perSlot(() => 0) };
 }
 newRun();
 
-function getStats() {
+function baseStats() {
   const l = Run.levels, p = Save.perm;
   return {
     attack: (20 + 5 * p.academy + 5 * l.power) * (1 + .04 * l.boots),
@@ -119,6 +160,31 @@ function getStats() {
     duration: 20 + p.time
   };
 }
+
+function getStats() {
+  const s = baseStats(), g = gearBonus();
+  s.attack += g.attack;
+  s.crit += g.crit;
+  s.cooldown = Math.max(.45, s.cooldown - g.cooldown);
+  s.momentumGain += g.momentum;
+  s.heavy += g.resist;
+  s.multiplier *= 1 + g.coins;
+  return s;
+}
+
+function statSummary() {
+  const s = getStats(), pct = v => `${Math.round(v * 100)} %`;
+  return [
+    ['Attaque', Math.round(s.attack)], ['Recharge', `${s.cooldown.toFixed(2)} s`],
+    ['Lucarne (côtés)', pct(s.crit)], ['Multiplicateur lucarne', `x${(s.critMult * (1 + s.critBonus)).toFixed(1)}`],
+    ['Gardien affaibli de', pct(s.heavy)], ['Vitesse du gardien', pct(s.speed)],
+    ['Multiplicateur 🪙', `x${s.multiplier.toFixed(2)}`], ['Momentum par but', `+${s.momentumGain}`]
+  ];
+}
+
+const activePerms = () => Object.entries(PERM)
+  .filter(([k]) => Save.perm[k] > 0)
+  .map(([k, u]) => `${u.name} : niv. ${Save.perm[k]}`);
 
 const roundTarget = r => 4 + Math.floor((r - 1) * 1.3);
 const keeperStrength = r => 24 + 10 * Math.min(r - 1, 4) + 8 * Math.max(0, r - 5);

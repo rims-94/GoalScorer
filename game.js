@@ -1,7 +1,8 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
-const canvas = $('game'), ctx = canvas.getContext('2d');
+const canvas = $('game');
+let ctx = canvas.getContext('2d'); // "let" : l'aperçu réutilise les fonctions de dessin
 const bg = document.createElement('canvas');
 bg.width = 800; bg.height = 500;
 
@@ -251,15 +252,28 @@ function joint(a, b, len, bend) {
 }
 const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t)];
 
-function leg(hip, foot, bend, shorts, sock) {
+function leg(hip, foot, bend, shorts, sock, boot = '#151515', guard = null) {
   const knee = joint(hip, foot, 29, bend);
   line([hip, knee, foot], 9, '#c98d66');
   line([hip, mix(hip, knee, .75)], 15, shorts);
   line([mix(knee, foot, .12), foot], 11, sock);
+  if (guard) line([mix(knee, foot, .35), mix(knee, foot, .65)], 7, guard);
   line([mix(knee, foot, .2), mix(knee, foot, .28)], 11, '#fff');
-  oval(foot[0] + bend * -3, foot[1] + 3, 11, 6, '#151515');
+  oval(foot[0] + bend * -3, foot[1] + 3, 11, 6, boot);
   for (const i of [-6, 0, 6]) oval(foot[0] + i, foot[1] + 9, 1.6, 2, '#ddd');
 }
+
+const shooterLook = () => ({
+  kit: equipped('jersey').color || div.kit,
+  shorts: equipped('shorts').color || div.shorts,
+  sock: equipped('socks').color || div.kit,
+  boot: equipped('boots').color || '#151515',
+  guard: equipped('shinguards').color
+});
+const ink = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  return r * .3 + g * .6 + b * .1 > 150 ? '#111' : '#fff';
+};
 
 function arm(shoulder, hand, bend, sleeve, gloves) {
   const elbow = joint(shoulder, hand, 23, bend);
@@ -279,6 +293,7 @@ function torso(kit, shorts) {
 }
 
 function drawShooter() {
+  const look = shooterLook();
   const k = G.kick, idle = k > .5;
   const bob = idle ? Math.abs(Math.sin(clock * 5)) * 4 : 0;
   // Trajectoire du pied droit : repos, armé, frappe, retour
@@ -296,15 +311,14 @@ function drawShooter() {
 
   oval(x + 4, y + 9, 40, 9, 'rgba(0,0,0,.3)');
   ctx.save(); ctx.translate(x, y);
-  leg([-9, hipY], [-15, 0], 1, div.shorts, div.kit);
-  leg([9, hipY], foot, -1, div.shorts, div.kit);
+  leg([-9, hipY], [-15, 0], 1, look.shorts, look.sock, look.boot, look.guard);
+  leg([9, hipY], foot, -1, look.shorts, look.sock, look.boot, look.guard);
   ctx.translate(0, hipY); ctx.rotate(lean);
   const swing = idle ? 0 : Math.sin(k / .5 * Math.PI) * 18;
-  arm([-19, -36], [-31 - swing, 2 - swing], 1, div.kit);
-  arm([19, -36], [31, 2 + swing / 2], -1, div.kit);
-  torso(div.kit, div.shorts);
-  ctx.fillStyle = div.shorts === '#111111' ? '#111' : '#fff';
-  if (div.stars) ctx.fillStyle = div.shorts;
+  arm([-19, -36], [-31 - swing, 2 - swing], 1, look.kit);
+  arm([19, -36], [31, 2 + swing / 2], -1, look.kit);
+  torso(look.kit, look.shorts);
+  ctx.fillStyle = ink(look.kit);
   ctx.font = "800 22px 'Barlow Condensed', sans-serif"; ctx.textAlign = 'center';
   ctx.fillText('10', 0, -14);
   oval(-11, -55, 3, 4, '#c98d66'); oval(11, -55, 3, 4, '#c98d66');
@@ -347,10 +361,11 @@ function drawKeeper() {
 }
 
 function drawBall(p, spin) {
+  const color = equipped('ball').color || '#111';
   oval(p.x, p.y, p.r, p.r, '#fff');
   ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(spin);
-  oval(0, 0, p.r * .35, p.r * .35, '#111');
-  for (let i = 0; i < 5; i++) oval(Math.cos(i * 1.257) * p.r * .75, Math.sin(i * 1.257) * p.r * .75, p.r * .18, p.r * .18, '#111');
+  oval(0, 0, p.r * .35, p.r * .35, color);
+  for (let i = 0; i < 5; i++) oval(Math.cos(i * 1.257) * p.r * .75, Math.sin(i * 1.257) * p.r * .75, p.r * .18, p.r * .18, color);
   ctx.restore();
 }
 
@@ -488,26 +503,72 @@ $('overlay').addEventListener('focusin', e => {
   showTip(e.target.dataset.buy, r.right, r.top);
 });
 
+let shopTab = 'train';
+const BONUS_LABELS = {
+  attack: v => `+${v} Attaque`, cooldown: v => `-${v.toFixed(2)} s de recharge`,
+  momentum: v => `+${v} Momentum par but`, coins: v => `+${Math.round(v * 100)} % de 🪙`,
+  resist: v => `Gardien -${Math.round(v * 100)} %`, crit: v => `+${Math.round(v * 100)} % de lucarne`
+};
+const bonusText = item => item.price
+  ? Object.entries(item.bonus).map(([k, v]) => BONUS_LABELS[k](v)).join(', ')
+  : 'Équipement de base';
+
+function gearList(store) {
+  return Object.entries(GEAR).map(([k, g]) => `<h3>${g.name}</h3><div class="shop">` +
+    g.items.map((item, i) => {
+      const owned = Run.ownedGear[k].includes(i), on = Run.equippedGear[k] === i;
+      if (store ? !item.price : !owned) return '';
+      const disabled = store ? owned || Run.points < item.price : on;
+      const status = store ? (owned ? 'Déjà acheté' : money(item.price)) : (on ? 'Équipé' : 'Équiper');
+      return `<button data-slot="${k}" data-tier="${i}" ${disabled ? 'disabled' : ''}><i class="swatch" style="background:${item.color || 'var(--accent)'}"></i>${item.tier}<small>${bonusText(item)}</small><small>${status}</small></button>`;
+    }).join('') + '</div>').join('');
+}
+
+function lockerRoom() {
+  const stats = statSummary().map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
+  const perms = activePerms().map(t => `<div>${t}</div>`).join('') || '<div>Aucune pour le moment</div>';
+  const tabs = [['train', 'Entraînement'], ['inventory', 'Inventaire'], ['store', 'Boutique']]
+    .map(([id, label]) => `<button data-tab="${id}" class="${shopTab === id ? 'on' : ''}">${label}</button>`).join('');
+  const content = shopTab === 'train' ? runShop() : gearList(shopTab === 'store');
+  return `<h2>Manche ${Run.round} remportée</h2><p>${G.goals} buts. Solde : ${money(Run.points)}.${gained ? ` +${gained} 🏆` : ''}</p>
+    <div class="locker"><canvas id="preview" width="200" height="180" aria-label="Aperçu du joueur"></canvas>
+    <div class="box">${stats}</div><div class="box"><b>Permanentes actives</b>${perms}</div></div>
+    <div class="tabs">${tabs}</div>${content}<button data-action="next">Jouer la manche ${Run.round + 1}</button>`;
+}
+
+function drawPreview() {
+  const view = $('preview');
+  if (!view) return;
+  const main = ctx;
+  ctx = view.getContext('2d');
+  ctx.clearRect(0, 0, 200, 180);
+  ctx.save(); ctx.translate(-272, -315);
+  drawShooter();
+  drawBall({ x: 415, y: 471, r: 12 }, 0);
+  ctx.restore();
+  ctx = main;
+}
+
 let gained = 0;
 function showOverlay() {
   let html = '';
   const c = getContract(Run.round);
   if (mode === 'menu') html = `<h2>Du District à l’Europe</h2><p>Marque l’objectif avant la fin du chrono. Les buts en plus rapportent 50 % de prime en bonus.</p>${permShop()}<button data-action="start">Commencer ma carrière</button>`;
   if (mode === 'contract') html = `<div class="contract"><h2>${c.title}</h2><p><b>${c.club}</b></p><p>${c.story}</p><p class="bonus">${money(c.base)} par but</p><p>Plus ${money(20)} par but à chaque nouveau match sous ce contrat.</p><button data-action="sign">Signer le contrat</button></div>`;
-  if (mode === 'shop') html = `<h2>Manche ${Run.round} remportée</h2><p>${G.goals} buts. Solde : ${money(Run.points)}.${gained ? ` +${gained} 🏆` : ''}</p><h3>Entraînement</h3>${runShop()}<button data-action="next">Jouer la manche ${Run.round + 1}</button>`;
+  if (mode === 'shop') html = lockerRoom();
   if (mode === 'over') html = `<h2>Contrat résilié</h2><p>Manche ${Run.round} : ${G.goals} buts sur ${roundTarget(Run.round)} demandés.</p>${permShop()}<button data-action="restart">Relancer ma carrière</button>`;
 
   const overlay = $('overlay'), previous = overlay.querySelector('.tree-wrap');
+  const wasLocker = overlay.querySelector('.locker');
   const scrollX = previous?.scrollLeft, scrollY = overlay.scrollTop;
   overlay.innerHTML = html;
+  overlay.scrollTop = wasLocker && mode === 'shop' ? scrollY : 0;
   const wrap = overlay.querySelector('.tree-wrap');
   if (wrap) {
     wrap.scrollLeft = scrollX ?? (wrap.scrollWidth - wrap.clientWidth) / 2;
-    overlay.scrollTop = scrollY;
     if (tipId) showTip(tipId, tipX, tipY);
   } else {
     armed = null;
-    overlay.scrollTop = 0;
     hideTip();
   }
 }
@@ -542,6 +603,14 @@ function endRound() {
 $('overlay').addEventListener('click', e => {
   const button = e.target.closest('button');
   if (!button || firstTap(button, e)) return;
+  const { tab, slot: gearSlot, tier } = button.dataset;
+  if (tab) { shopTab = tab; return showOverlay(); }
+  if (gearSlot) {
+    const i = Number(tier);
+    const done = Run.ownedGear[gearSlot].includes(i) ? equipGear(gearSlot, i) : buyGear(gearSlot, i);
+    if (done) { AudioFX.buy(); showOverlay(); }
+    return;
+  }
   const { buy, perm, action } = button.dataset;
   if (buy || perm) {
     if (buy ? buyUpgrade(buy) : buyPerm(perm)) { AudioFX.buy(); showOverlay(); }
@@ -578,6 +647,7 @@ function loop(now) {
   last = now;
   update(dt);
   draw();
+  drawPreview();
   hud();
   requestAnimationFrame(loop);
 }

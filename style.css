@@ -347,3 +347,53 @@ canvas {
 #momentum.hot {
   box-shadow: 0 0 12px #ff6a00;
 }
+
+.locker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+  align-items: flex-start;
+  margin: 10px 0;
+}
+
+.box {
+  background: var(--panel);
+  border-radius: 6px;
+  padding: 10px;
+  text-align: left;
+  min-width: 190px;
+}
+
+.box div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+#preview {
+  width: 200px;
+  height: 180px;
+  background: #2f6b35;
+  border-radius: 6px;
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  margin: 8px 0;
+}
+
+.tabs .on {
+  background: var(--card);
+}
+
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border: 1px solid #fff;
+  border-radius: 2px;
+}
