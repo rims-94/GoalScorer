@@ -409,6 +409,7 @@ function hud() {
   $('club').textContent = `${contract.club}, ${contract.title}`;
   $('division').textContent = div.name;
   $('stats').textContent = `Attaque ${Math.round(s.attack * (G.fire.left > 0 ? s.fireMult : 1))}, série ${G.streak}, ${Save.sp} 🏆`;
+  if (activeSet()) $('stats').textContent += `, panoplie ${TIERS[activeSet()]}`;
   $('badge').hidden = !(mode === 'play' && G.goals >= target);
   for (const b of $('zones').children) b.disabled = !playing || G.cooldown > 0 && G.hot <= 0;
   for (const [id, label] of [['fire', 'Frappe en feu'], ['stun', 'Gardien étourdi'], ['panenka', 'Tir Panenka']]) {
@@ -513,27 +514,82 @@ const bonusText = item => item.price
   ? Object.entries(item.bonus).map(([k, v]) => BONUS_LABELS[k](v)).join(', ')
   : 'Équipement de base';
 
-function gearList(store) {
-  return Object.entries(GEAR).map(([k, g]) => `<h3>${g.name}</h3><div class="shop">` +
-    g.items.map((item, i) => {
-      const owned = Run.ownedGear[k].includes(i), on = Run.equippedGear[k] === i;
-      if (store ? !item.price : !owned) return '';
-      const disabled = store ? owned || Run.points < item.price : on;
-      const status = store ? (owned ? 'Déjà acheté' : money(item.price)) : (on ? 'Équipé' : 'Équiper');
-      return `<button data-slot="${k}" data-tier="${i}" ${disabled ? 'disabled' : ''}><i class="swatch" style="background:${item.color || 'var(--accent)'}"></i>${item.tier}<small>${bonusText(item)}</small><small>${status}</small></button>`;
-    }).join('') + '</div>').join('');
+let storeSlot = 'jersey', bagFilter = 'all', picked = 'jersey:0';
+const SHELVES = {
+  jersey: ['Maillots', 'rail'], shorts: ['Shorts', 'rail'], socks: ['Chaussettes', 'packs'],
+  boots: ['Crampons', 'wall'], shinguards: ['Protège-tibias', 'packs'], ball: ['Ballons', 'pegs']
+};
+// [tracé, x et y de l'écusson]
+const SHAPES = {
+  jersey: ['M14 6L24 3Q32 10 40 3L50 6L62 18L52 27L48 23V60H16V23L12 27L2 18Z', 32, 34],
+  shorts: ['M14 10H50L58 54H36L32 32L28 54H6Z', 32, 21],
+  socks: ['M22 4H40V36L54 48Q60 58 48 60Q30 58 22 46Z', 31, 24],
+  boots: ['M6 24H24L34 36L56 42Q62 46 60 52H6ZM12 52v7M26 52v7M40 52v7M52 52v7', 20, 40],
+  shinguards: ['M20 6Q32 2 44 6L40 52Q32 64 24 52Z', 32, 28],
+  ball: ['M32 4a28 28 0 1 0 .1 0Z', 32, 32]
+};
+const EMBLEMS = ['', 'M-8 0H8', 'M-7-4H7M-7 4H7', 'M0-8L2-2H8L3 2L5 8L0 4L-5 8L-3 2L-8-2H-2Z'];
+
+function gearIcon(k, i) {
+  const base = { jersey: div.kit, shorts: div.shorts, socks: div.kit, boots: '#151515', shinguards: '#cfd6dd', ball: '#111111' };
+  const color = GEAR[k].items[i].color || base[k];
+  const [d, x, y] = SHAPES[k], ball = k === 'ball';
+  const mark = ball
+    ? [[32, 32, 9], [32, 11, 5], [52, 26, 5], [44, 50, 5], [20, 50, 5], [12, 26, 5]]
+      .map(([cx, cy, r]) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}"/>`).join('')
+    : `<path transform="translate(${x} ${y})" d="${EMBLEMS[i]}" fill="none" stroke="${ink(color)}" stroke-width="2"/>`;
+  return `<svg viewBox="0 0 64 64" aria-hidden="true"><path d="${d}" fill="${ball ? '#fff' : color}" stroke="#fff" stroke-width="2"/>${mark}</svg>`;
+}
+
+const tabRow = (attr, list, current) => '<div class="tabs">' + list.map(([id, label]) =>
+  `<button data-${attr}="${id}" class="${current === id ? 'on' : ''}">${label}</button>`).join('') + '</div>';
+
+function storeView() {
+  const k = storeSlot;
+  const cards = GEAR[k].items.map((item, i) => {
+    const owned = Run.ownedGear[k].includes(i), on = Run.equippedGear[k] === i;
+    const status = on ? 'Équipé' : owned ? 'Possédé : équiper' : money(item.price);
+    return `<button class="item t${i}" data-gear="${k}:${i}" ${on || !owned && Run.points < item.price ? 'disabled' : ''}>${gearIcon(k, i)}<b>${item.tier}</b><small>${bonusText(item)}</small><small class="tag">${status}</small></button>`;
+  }).join('');
+  const sets = [1, 2, 3].map(t => `<div>${TIERS[t]} (6/6) : ${setBonusText(SETS[t])}</div>`).join('');
+  return tabRow('shelf', Object.entries(SHELVES).map(([id, v]) => [id, v[0]]), k) +
+    `<div class="shelf ${SHELVES[k][1]}">${cards}</div><div class="box"><b>Bonus de panoplie</b>${sets}</div>`;
+}
+
+const cell = (k, i, extra = '') =>
+  `<button class="cell t${i} ${extra} ${picked === `${k}:${i}` ? 'sel' : ''}" data-pick="${k}:${i}" aria-label="${GEAR[k].items[i].name}">${gearIcon(k, i)}</button>`;
+
+function inventoryView(stats, perms) {
+  let [k, i] = picked.split(':');
+  i = Number(i);
+  if (!Run.ownedGear[k].includes(i)) { i = Run.equippedGear[k]; picked = `${k}:${i}`; }
+  const owned = Object.keys(GEAR)
+    .filter(s => bagFilter === 'all' || s === bagFilter)
+    .flatMap(s => [...Run.ownedGear[s]].sort().map(t => cell(s, t, Run.equippedGear[s] === t ? 'worn' : '')));
+  while (owned.length < 16 || owned.length % 4) owned.push('<div class="cell"></div>');
+
+  const item = GEAR[k].items[i], on = Run.equippedGear[k] === i;
+  const action = !on ? `<button data-gear="${k}:${i}">Équiper</button>`
+    : i ? `<button data-gear="${k}:0">Retirer</button>` : '<button disabled>Équipé</button>';
+  const slots = Object.keys(SHELVES).map((s, n) => cell(s, Run.equippedGear[s], n < 3 ? 'left' : 'right')).join('');
+  const filters = [['all', 'Tout'], ...Object.entries(SHELVES).map(([id, v]) => [id, v[0]])];
+
+  return `<div class="rpg"><section>${tabRow('filter', filters, bagFilter)}<div class="bag">${owned.join('')}</div>
+    <div class="box inspect"><b>${item.name}</b><p>${bonusText(item)}</p>${action}</div></section>
+    <section><div class="doll">${slots}<canvas id="preview" width="200" height="180" aria-label="Aperçu du joueur"></canvas></div>
+    <p class="set">${setLabel()}</p><div class="box">${stats}</div><div class="box inspect"><b>Permanentes actives</b>${perms}</div></section></div>`;
 }
 
 function lockerRoom() {
   const stats = statSummary().map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
   const perms = activePerms().map(t => `<div>${t}</div>`).join('') || '<div>Aucune pour le moment</div>';
-  const tabs = [['train', 'Entraînement'], ['inventory', 'Inventaire'], ['store', 'Boutique']]
-    .map(([id, label]) => `<button data-tab="${id}" class="${shopTab === id ? 'on' : ''}">${label}</button>`).join('');
-  const content = shopTab === 'train' ? runShop() : gearList(shopTab === 'store');
-  return `<h2>Manche ${Run.round} remportée</h2><p>${G.goals} buts. Solde : ${money(Run.points)}.${gained ? ` +${gained} 🏆` : ''}</p>
-    <div class="locker"><canvas id="preview" width="200" height="180" aria-label="Aperçu du joueur"></canvas>
-    <div class="box">${stats}</div><div class="box"><b>Permanentes actives</b>${perms}</div></div>
-    <div class="tabs">${tabs}</div>${content}<button data-action="next">Jouer la manche ${Run.round + 1}</button>`;
+  const header = `<div class="locker"><canvas id="preview" width="200" height="180" aria-label="Aperçu du joueur"></canvas>
+    <div class="box">${stats}</div><div class="box"><b>Permanentes actives</b>${perms}</div></div><p class="set">${setLabel()}</p>`;
+  const view = shopTab === 'inventory' ? inventoryView(stats, perms)
+    : header + (shopTab === 'store' ? storeView() : runShop());
+  return `<div class="room"><h2>Manche ${Run.round} remportée</h2><p>${G.goals} buts. Solde : ${money(Run.points)}.${gained ? ` +${gained} 🏆` : ''}</p>
+    ${tabRow('tab', [['train', 'Entraînement'], ['inventory', 'Inventaire'], ['store', 'Boutique']], shopTab)}
+    ${view}<button data-action="next">Jouer la manche ${Run.round + 1}</button></div>`;
 }
 
 function drawPreview() {
@@ -559,7 +615,7 @@ function showOverlay() {
   if (mode === 'over') html = `<h2>Contrat résilié</h2><p>Manche ${Run.round} : ${G.goals} buts sur ${roundTarget(Run.round)} demandés.</p>${permShop()}<button data-action="restart">Relancer ma carrière</button>`;
 
   const overlay = $('overlay'), previous = overlay.querySelector('.tree-wrap');
-  const wasLocker = overlay.querySelector('.locker');
+  const wasLocker = overlay.querySelector('.room');
   const scrollX = previous?.scrollLeft, scrollY = overlay.scrollTop;
   overlay.innerHTML = html;
   overlay.scrollTop = wasLocker && mode === 'shop' ? scrollY : 0;
@@ -603,12 +659,18 @@ function endRound() {
 $('overlay').addEventListener('click', e => {
   const button = e.target.closest('button');
   if (!button || firstTap(button, e)) return;
-  const { tab, slot: gearSlot, tier } = button.dataset;
-  if (tab) { shopTab = tab; return showOverlay(); }
-  if (gearSlot) {
-    const i = Number(tier);
-    const done = Run.ownedGear[gearSlot].includes(i) ? equipGear(gearSlot, i) : buyGear(gearSlot, i);
-    if (done) { AudioFX.buy(); showOverlay(); }
+  const { tab, shelf, filter, pick, gear } = button.dataset;
+  if (tab || shelf || filter || pick) {
+    shopTab = tab || shopTab;
+    storeSlot = shelf || storeSlot;
+    bagFilter = filter || bagFilter;
+    picked = pick || picked;
+    return showOverlay();
+  }
+  if (gear) {
+    const [k, i] = gear.split(':');
+    const done = Run.ownedGear[k].includes(+i) ? equipGear(k, +i) : buyGear(k, +i);
+    if (done) { picked = gear; AudioFX.buy(); showOverlay(); }
     return;
   }
   const { buy, perm, action } = button.dataset;

@@ -125,6 +125,30 @@ function buyGear(k, i) {
   return equipGear(k, i);
 }
 
+// Index = tier ; l'équipement Amateur ne donne pas de panoplie
+const SETS = [null,
+  { attack: 2, coins: .05, momentum: 0, resist: 0, hotTime: 0 },
+  { attack: 3, coins: .10, momentum: 1, resist: .02, hotTime: 0 },
+  { attack: 5, coins: .15, momentum: 2, resist: .04, hotTime: 1 }
+];
+function activeSet() {
+  const t = Run.equippedGear.jersey;
+  return Object.values(Run.equippedGear).every(v => v === t) ? t : 0;
+}
+const setBonusText = s => [
+  `+${s.attack} Attaque`, `+${Math.round(s.coins * 100)} % de 🪙`,
+  s.momentum && `+${s.momentum} Momentum`, s.resist && `gardien -${Math.round(s.resist * 100)} %`,
+  s.hotTime && `Zone chaude +${s.hotTime} s`
+].filter(Boolean).join(', ');
+function setLabel() {
+  const t = activeSet();
+  if (t) return `Panoplie ${TIERS[t]} active : ${setBonusText(SETS[t])}`;
+  const worn = Object.values(Run.equippedGear);
+  const counts = [1, 2, 3].map(i => worn.filter(v => v === i).length);
+  const best = Math.max(...counts);
+  return best ? `Panoplie ${TIERS[counts.indexOf(best) + 1]} : ${best}/6 pièces` : 'Aucune panoplie';
+}
+
 let Run;
 function newRun() {
   const levels = Object.fromEntries(Object.keys(UPGRADES).map(k => [k, 0]));
@@ -169,6 +193,14 @@ function getStats() {
   s.momentumGain += g.momentum;
   s.heavy += g.resist;
   s.multiplier *= 1 + g.coins;
+  const set = SETS[activeSet()];
+  if (set) {
+    s.attack += set.attack;
+    s.multiplier *= 1 + set.coins;
+    s.momentumGain += set.momentum;
+    s.heavy += set.resist;
+    s.hotTime += set.hotTime;
+  }
   return s;
 }
 
