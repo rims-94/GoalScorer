@@ -593,3 +593,17 @@ canvas {
     grid-template-columns: 1fr;
   }
 }
+
+#buffs {
+  min-height: 22px;
+  margin-bottom: 4px;
+  text-align: center;
+  font: 600 14px Barlow, sans-serif;
+  color: #9dffb0;
+}
+
+#aim {
+  width: 100%;
+  margin-top: 8px;
+  background: #9dffb0;
+}

@@ -14,10 +14,12 @@ const rand = (a, b) => a + Math.random() * (b - a);
 let mode = 'menu', div, G, clock = 0, last = performance.now();
 
 function resetRound() {
+  Run.buffs = {};
   div = getDivision(Run.round);
   G = {
     time: getStats().duration, goals: 0, cooldown: 0, shots: [], texts: [], flames: [],
     fire: { left: 0, cd: 0 }, stun: { left: 0, cd: 0 }, panenka: { left: 0, cd: 0 }, streak: 0, momentum: 0, hot: 0, idle: 0,
+    event: null, eventBall: null, eventTimer: rand(3, 6), bits: [],
     kick: 9, keeperX: 400, phase: 0, dive: null
   };
   document.documentElement.style.setProperty('--accent', div.accent);
@@ -77,22 +79,23 @@ function launch(shot) {
   AudioFX.shoot();
 }
 
-function updateMomentum(shot) {
-  if (G.hot > 0 || shot.hot) return; // les tirs du Temps fort ne rechargent pas la jauge
-  const s = getStats();
-  G.idle = 0;
-  if (!shot.goal) {
-    G.momentum = Math.max(0, G.momentum - s.momentumLoss);
-    return;
-  }
-  const extra = shot.crit || shot.panenka ? 10 : 0;
-  G.momentum = Math.min(100, G.momentum + s.momentumGain + extra);
+function gainMomentum(value) {
+  if (G.hot > 0 || value <= 0) return;
+  G.momentum = Math.min(100, G.momentum + value);
   if (G.momentum === 100 && G.time > 0) {
-    G.hot = s.hotTime;
+    G.hot = getStats().hotTime;
     G.cooldown = Math.min(G.cooldown, .15);
     AudioFX.powerup();
     floatText('TEMPS FORT !', 400, 330, '#ff9d2e');
   }
+}
+
+function updateMomentum(shot) {
+  if (G.hot > 0 || shot.hot) return;
+  const s = getStats();
+  G.idle = 0;
+  if (!shot.goal) G.momentum = Math.max(0, G.momentum - s.momentumLoss);
+  else gainMomentum(s.momentumGain + (shot.crit || shot.panenka ? 10 : 0));
 }
 
 function resolve(shot) {
@@ -126,6 +129,136 @@ function useSkill(name) {
   AudioFX.powerup();
 }
 
+/* ---------- Événements de stade ---------- */
+function eventPos(e) {
+  const t = e.age;
+  return {
+    paper: { x: 525, y: 390 - Math.abs(Math.sin(t * 4)) * 14 },
+    scarf: { x: 248 + Math.sin(t * 2.5) * 12, y: Math.min(172, 40 + t * t * 90) },
+    streaker: { x: 400 + Math.sin(t * .9) * 320, y: 345 },
+    drone: { x: 400 + Math.sin(t * 1.3) * 60, y: 105 + Math.sin(t * 3) * 6 },
+    hat: { x: 105, y: 208 - Math.abs(Math.sin(t * 5)) * 10 },
+    beer: { x: 598 + Math.sin(t * 2) * 6, y: 150 + Math.cos(t * 3) * 8 },
+    pigeon: { x: 320, y: 136 }
+  }[e.id];
+}
+
+function shootEvent() {
+  if (mode !== 'play' || G.time <= 0 || G.cooldown > 0 || !G.event || G.eventBall && !G.eventBall.hit) return;
+  const s = getStats();
+  G.cooldown = s.cooldown * (G.hot > 0 ? s.hotRate : 1);
+  G.kick = 0;
+  G.idle = 0;
+  G.eventBall = { t: -.14, hit: false };
+}
+
+function hitEvent(ball) {
+  const id = G.event.id, info = EVENTS[id], s = getStats(), power = 1 + .1 * s.eventBoost;
+  const { x, y } = eventPos(G.event);
+  Object.assign(ball, { hit: true, x, y, dir: x < 400 ? -1 : 1 });
+  G.event = null;
+  G.eventTimer = rand(5, 9) * s.eventDelay;
+
+  if (info.time) Run.buffs[id] = info.time * (1 + .2 * s.eventBoost);
+  if (id === 'pigeon') G.time += 3 * power;
+  if (id === 'beer') {
+    if (G.hot > 0) G.hot += 1.5 * power;
+    else gainMomentum(Math.round(30 * power));
+  }
+  gainMomentum(s.eventMomentum);
+  const coins = Math.round(goalBonus(Run.round) * s.eventCoins * s.multiplier);
+  Run.points += coins;
+
+  const color = id === 'beer' ? '#fff6d5' : '#d9c9a3';
+  for (let i = 0; i < 16; i++) G.bits.push({ x, y, vx: rand(-90, 90), vy: rand(-140, 20), life: 1, color });
+  floatText(`${info.icon} ${info.bonus}${coins ? ' +' + money(coins) : ''}`, clamp(x, 140, 660), y, '#9dffb0');
+  AudioFX.powerup();
+}
+
+function updateEvents(dt) {
+  for (const id in Run.buffs) Run.buffs[id] = Math.max(0, Run.buffs[id] - dt);
+
+  if (G.event) G.event.age += dt;
+  else if ((G.eventTimer -= dt) <= 0 && G.time > 0) {
+    const ids = Object.keys(EVENTS);
+    G.event = { id: ids[Math.floor(Math.random() * ids.length)], age: 0 };
+  }
+
+  const ball = G.eventBall;
+  if (ball) {
+    const before = ball.t;
+    ball.t += dt;
+    if (before < 0 && ball.t >= 0) AudioFX.shoot();
+    if (!ball.hit && ball.t >= .4) hitEvent(ball);
+    if (ball.t > 1) G.eventBall = null;
+  }
+
+  for (const b of G.bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 300 * dt; b.life -= dt * 1.6; }
+  G.bits = G.bits.filter(b => b.life > 0);
+}
+
+function eventBallPos(b) {
+  if (!b.hit) {
+    const p = clamp(b.t / .4, 0, 1), to = eventPos(G.event);
+    return { x: lerp(SPOT.x, to.x, p), y: lerp(SPOT.y, to.y, p) - Math.sin(p * Math.PI) * 30, r: lerp(12, 7, p) };
+  }
+  const q = b.t - .4;
+  return { x: b.x + b.dir * 200 * q, y: b.y - 220 * q + 700 * q * q, r: 7 + q * 6 };
+}
+
+function drawEvent() {
+  const e = G.event;
+  if (!e) return;
+  const { x, y } = eventPos(e), swing = Math.sin(clock * 12);
+  ctx.strokeStyle = `rgba(157,255,176,${.6 + .4 * Math.sin(clock * 6)})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(x, y, 28, 0, 7); ctx.stroke();
+  ctx.save(); ctx.translate(x, y);
+  ({
+    paper() {
+      shape([[-11, -4], [-4, -11], [6, -9], [11, 0], [5, 10], [-7, 9]], '#eee');
+      line([[-7, -2], [1, 1], [6, -5]], 1, '#999'); line([[-2, 8], [1, 1]], 1, '#999');
+    },
+    scarf() {
+      for (let i = 0; i < 7; i++) {
+        const dy = Math.sin(clock * 6 + i) * 4;
+        line([[-24 + i * 7, dy], [-17 + i * 7, Math.sin(clock * 6 + i + 1) * 4]], 11, i % 2 ? '#fff' : div.accent);
+      }
+      for (const i of [-3, 0, 3]) line([[25, i], [31, i + 4]], 1.5, '#fff');
+    },
+    streaker() {
+      oval(0, 30, 16, 4, 'rgba(0,0,0,.3)');
+      line([[0, 6], [swing * 12, 28]], 6, '#c98d66'); line([[0, 6], [-swing * 12, 28]], 6, '#c98d66');
+      line([[0, -10], [0, 5]], 13, '#ff7a1a'); line([[-7, 6], [7, 6]], 9, '#7b2ff7');
+      line([[-14, -14 - swing * 6], [0, -6], [14, -14 + swing * 6]], 4, '#c98d66');
+      oval(0, -20, 7, 8, '#c98d66'); oval(0, -25, 7, 4, '#5a3217');
+    },
+    drone() {
+      line([[-22, -6], [22, -6]], 3, '#999');
+      for (const s of [-22, 22]) oval(s, -10, 13 * Math.abs(Math.sin(clock * 40)) + 3, 2, '#ddd');
+      oval(0, 0, 13, 8, '#222'); oval(0, 7, 5, 5, '#555'); oval(6, -2, 2, 2, '#ff3030');
+    },
+    hat() {
+      oval(0, 8, 20, 6, '#c8202b');
+      shape([[-11, 8], [-7, -11], [7, -11], [11, 8]], '#ffd23f');
+      line([[-9, 2], [9, 2]], 4, '#14206b'); oval(0, -14, 5, 5, '#fff');
+    },
+    beer() {
+      ctx.rotate(swing * .15);
+      shape([[-10, -9], [10, -9], [7, 14], [-7, 14]], '#e79b18');
+      for (const [a, b] of [[-7, -10], [0, -14], [7, -10]]) oval(a, b, 6, 5, '#fff8e6');
+    },
+    pigeon() {
+      line([[-3, 5], [-3, 13]], 2, '#e0605a'); line([[4, 5], [4, 13]], 2, '#e0605a');
+      shape([[-8, -2], [-22, 1], [-8, 6]], '#596270');
+      oval(0, 1, 12, 8, '#8d98a8'); oval(-1, 0, 8, 4, '#6b7686');
+      oval(10, -8, 6, 6, '#7f8ba0'); oval(12, -9, 1.5, 1.5, '#111');
+      shape([[15, -9], [22, -7], [15, -5]], '#f0a030');
+    }
+  })[e.id]();
+  ctx.restore();
+}
+
 /* ---------- Boucle ---------- */
 function update(dt) {
   clock += dt;
@@ -134,6 +267,7 @@ function update(dt) {
   G.cooldown = Math.max(0, G.cooldown - dt);
   for (const s of [G.fire, G.stun, G.panenka]) { s.left = Math.max(0, s.left - dt); s.cd = Math.max(0, s.cd - dt); }
   G.kick += dt;
+  updateEvents(dt);
   G.idle += dt;
   if (G.hot > 0) {
     G.hot = Math.max(0, G.hot - dt);
@@ -166,7 +300,7 @@ function update(dt) {
   G.texts = G.texts.filter(t => t.life > 0);
 
   // Les tirs déjà partis au buzzer sont comptés.
-  if (G.time === 0 && G.shots.every(s => s.done)) endRound();
+  if (G.time === 0 && G.shots.every(s => s.done) && !(G.eventBall && !G.eventBall.hit)) endRound();
 }
 
 const addFlame = p => G.flames.push({ x: p.x + rand(-6, 6), y: p.y + rand(-4, 6), life: 1 });
@@ -382,12 +516,15 @@ function draw() {
     ctx.strokeRect(4, 4, 792, 492);
   }
   drawKeeper();
+  drawEvent();
   for (const f of G.flames) oval(f.x, f.y, 10 * f.life, 13 * f.life, `rgba(255,${Math.round(60 + 170 * f.life)},20,${f.life})`);
   for (const s of G.shots) if (s.launched) drawBall(ballPos(s), s.t * 18);
-  if (!G.shots.some(s => !s.launched || s.t < .15)) {
+  if (!G.shots.some(s => !s.launched || s.t < .15) && !(G.eventBall && G.eventBall.t >= 0 && G.eventBall.t < .15)) {
     oval(SPOT.x, SPOT.y + 11, 13, 4, 'rgba(0,0,0,.3)');
     drawBall({ ...SPOT, r: 12 }, 0);
   } else if (G.shots.some(s => !s.launched)) drawBall({ ...SPOT, r: 12 }, 0);
+  if (G.eventBall && G.eventBall.t >= 0) drawBall(eventBallPos(G.eventBall), G.eventBall.t * 18);
+  for (const b of G.bits) oval(b.x, b.y, 4 * b.life, 4 * b.life, b.color);
   drawShooter();
   ctx.font = "800 28px 'Barlow Condensed', sans-serif"; ctx.textAlign = 'center';
   ctx.lineWidth = 4; ctx.strokeStyle = '#000';
@@ -423,6 +560,11 @@ function hud() {
   $('momentum').setAttribute('aria-valuenow', Math.round(level));
   $('momentum-fill').style.width = level + '%';
   $('momentum-label').textContent = G.hot > 0 ? `ZONE CHAUDE ! ${G.hot.toFixed(1)} s` : `Momentum ${Math.round(G.momentum)} %`;
+  const event = G.event;
+  $('aim').disabled = !playing || !event || !!(G.eventBall && !G.eventBall.hit) || G.cooldown > 0;
+  $('aim').textContent = event ? `Viser ${EVENTS[event.id].icon} (E)` : 'Viser l’événement (E)';
+  $('buffs').textContent = Object.entries(Run.buffs).filter(([, left]) => left > 0)
+    .map(([id, left]) => `${EVENTS[id].icon} ${EVENTS[id].bonus} ${Math.ceil(left)} s`).join('   ');
 }
 
 const permShop = () => `<h3>Salle des trophées : ${Save.sp} 🏆</h3><div class="shop">` +
@@ -645,6 +787,8 @@ function start() {
 function endRound() {
   AudioFX.whistle();
   gained = 0;
+  Run.buffs = {};
+  G.event = G.eventBall = null;
   G.hot = 0;
   G.momentum = 0;
   if (G.goals >= roundTarget(Run.round)) {
@@ -691,6 +835,7 @@ $('zones').addEventListener('click', e => {
 $('fire').addEventListener('click', () => useSkill('fire'));
 $('stun').addEventListener('click', () => useSkill('stun'));
 $('panenka').addEventListener('click', () => useSkill('panenka'));
+$('aim').addEventListener('click', shootEvent);
 $('mute').addEventListener('click', () => {
   AudioFX.muted = !AudioFX.muted;
   $('mute').textContent = AudioFX.muted ? 'Son coupé' : 'Son activé';
@@ -702,6 +847,7 @@ document.addEventListener('keydown', e => {
   if (e.code === 'KeyF') useSkill('fire');
   if (e.code === 'KeyG') useSkill('stun');
   if (e.code === 'KeyP') useSkill('panenka');
+  if (e.code === 'KeyE') shootEvent();
 });
 
 function loop(now) {

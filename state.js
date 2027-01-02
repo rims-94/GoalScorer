@@ -61,6 +61,13 @@ const TUNING = {
   bounty: [45, 1.55], combo: [120, 1.65], tickets: [90, 1.65], hunter: [300, 1.9]
 };
 for (const [id, [cost, growth]] of Object.entries(TUNING)) Object.assign(NODES[id], { cost, growth });
+// Événements de stade : branche rattachée à « Pression psychologique »
+Object.assign(NODES, {
+  crowd: node('🎪', 'Ambiance de stade', 'Événements : délai -15 %', 70, 1.7, 4, 'v', 61.4, 69.7, ['showman', 'souvenir']),
+  showman: node('🎭', 'Sens du spectacle', 'Événements : effet +10 %, durée +20 %', 150, 1.8, 3, 'v', 61.4, 80.3),
+  souvenir: node('🎁', 'Chasseur de souvenirs', 'Rebond : +50 % d’une prime de but et +5 Momentum', 120, 1.7, 3, 'v', 72.8, 80.3)
+});
+NODES.pressure.unlocks.push('crowd');
 const ROOTS = ['power', 'rate', 'pressure', 'bounty'];
 const UPGRADES = NODES;
 
@@ -180,10 +187,25 @@ function baseStats() {
     hotRate: .55 - .08 * l.zone,
     hotTime: 4.5 + 1.5 * l.zone,
     fervor: .2 * l.fervor,
+    eventDelay: 1 - .15 * l.crowd,
+    eventBoost: l.showman,
+    eventCoins: .5 * l.souvenir,
+    eventMomentum: 5 * l.souvenir,
     multiplier: (1 + .12 * l.bounty) * (1 + .25 * p.sponsor),
     duration: 20 + p.time
   };
 }
+
+const buff = (icon, bonus, time, apply) => ({ icon, bonus, time, apply });
+const EVENTS = {
+  paper: buff('📄', 'Recharge réduite', 8, (s, p) => s.cooldown *= 1 - .2 * p),
+  scarf: buff('🧣', 'Primes en hausse', 10, (s, p) => s.multiplier *= 1 + .3 * p),
+  streaker: buff('🏃', 'Gardien distrait', 7, (s, p) => { s.speed *= 1 - .3 * p; s.heavy += .12 * p; }),
+  drone: buff('🛸', 'Analyse TV', 8, (s, p) => s.crit += .12 * p),
+  hat: buff('🎩', 'Coup de bluff', 8, (s, p) => s.bluff += .15 * p),
+  beer: buff('🍺', 'Coup de chaud', 0),   // effet immédiat
+  pigeon: buff('🐦', 'Temps additionnel', 0) // effet immédiat
+};
 
 function getStats() {
   const s = baseStats(), g = gearBonus();
@@ -201,6 +223,9 @@ function getStats() {
     s.heavy += set.resist;
     s.hotTime += set.hotTime;
   }
+  const power = 1 + .1 * s.eventBoost;
+  for (const [id, left] of Object.entries(Run.buffs || {}))
+    if (left > 0) EVENTS[id].apply(s, power);
   return s;
 }
 
